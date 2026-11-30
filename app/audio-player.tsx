@@ -341,7 +341,9 @@ const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(nu
             <View style={[styles.root, styles.emptyRoot, { backgroundColor: colors.background }]}>
                 <View style={[styles.topBar, { marginTop: insets.top + 8 }]}>
                     <Pressable
-                        onPress={() => navigation.goBack()}
+                        accessibilityRole="button"
+                    accessibilityLabel="Close audio player"
+                    onPress={() => navigation.goBack()}
                         style={({ pressed }) => [
                             styles.iconBtn,
                             { backgroundColor: pressed ? `${colors.primary}22` : colors.card },
@@ -413,6 +415,8 @@ const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(nu
                 </Pressable>
                 <Text style={[styles.topTitle, { color: colors.text }]}>Now Playing</Text>
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="More playback options"
                     onPress={() => setMenuVisible(true)}
                     style={({ pressed }) => [
                         styles.iconBtn,
@@ -476,7 +480,7 @@ const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(nu
             </View>
 
             <View style={styles.lyricsActionRow}>
-                <Pressable onPress={() => setLyricsVisible(true)} style={({ pressed }) => [styles.lyricsButton, { borderColor: `${colors.primary}55`, backgroundColor: pressed ? `${colors.primary}25` : `${colors.primary}12` }]}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Show lyrics" onPress={() => setLyricsVisible(true)} style={({ pressed }) => [styles.lyricsButton, { borderColor: `${colors.primary}55`, backgroundColor: pressed ? `${colors.primary}25` : `${colors.primary}12` }]}>
                     <Feather name="music" size={16} color={colors.primary} />
                     <Text style={[styles.lyricsButtonText, { color: colors.primary }]}>Lyrics</Text>
                 </Pressable>
@@ -521,6 +525,8 @@ const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(nu
                     <Text style={[styles.smallControlText, { color: colors.text }]}>10</Text>
                 </Pressable> */}
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous track"
                     onPress={() => void skipToPrev()}
                     style={({ pressed }) => [styles.controlBtn, { opacity: pressed ? 0.7 : 1 }]}
                 >
@@ -543,6 +549,8 @@ const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(nu
                     />
                 </Pressable>
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Next track"
                     onPress={() => void skipToNext()}
                     style={({ pressed }) => [styles.controlBtn, { opacity: pressed ? 0.7 : 1 }]}
                 >
@@ -556,6 +564,8 @@ const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(nu
                     <Text style={[styles.smallControlText, { color: colors.text }]}>10</Text>
                 </Pressable> */}
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Change repeat mode"
                     onPress={() => void cycleRepeatMode()}
                     style={({ pressed }) => [styles.sideBtn, { opacity: pressed ? 0.6 : 1 }]}
                 >
