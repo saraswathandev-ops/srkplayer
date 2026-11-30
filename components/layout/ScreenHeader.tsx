@@ -17,7 +17,7 @@ export function ScreenHeader({
   right,
   bottomSpacing = 8,
 }: Props) {
-  const { colors, isDark } = useAppTheme();
+  const { colors, glass } = useAppTheme();
   const { apply } = useFontScale();
 
   return (
@@ -27,8 +27,8 @@ export function ScreenHeader({
         {
           paddingTop: topPad + 8,
           paddingBottom: bottomSpacing,
-          backgroundColor: isDark ? 'rgba(20, 24, 34, 0.76)' : 'rgba(255, 255, 255, 0.78)',
-          borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(20, 24, 34, 0.09)',
+          backgroundColor: glass.header,
+          borderBottomColor: glass.subtleBorder,
         },
       ]}
     >
