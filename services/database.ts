@@ -352,6 +352,16 @@ export function initDB() {
         { name: "isPrivate",      definition: "INTEGER NOT NULL DEFAULT 0" },
       ]);
 
+      // Add indexes after column migrations so existing installations can upgrade safely.
+      await db.execAsync(`
+        CREATE INDEX IF NOT EXISTS idx_videos_active_source_uri
+          ON Videos(sourceUri) WHERE isDeleted = 0;
+        CREATE INDEX IF NOT EXISTS idx_videos_active_folder_date
+          ON Videos(folder, dateAdded DESC) WHERE isDeleted = 0;
+        CREATE INDEX IF NOT EXISTS idx_videos_active_favorite_date
+          ON Videos(dateAdded DESC) WHERE isDeleted = 0 AND isFavorite = 1;
+      `);
+
       await db.execAsync(`UPDATE Videos SET thumbnail = NULL WHERE thumbnail = 'failed';`);
       L.db('initDB complete');
     } catch (e) {
