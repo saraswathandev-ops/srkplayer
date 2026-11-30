@@ -241,19 +241,21 @@ export async function syncDeviceMediaLibraryInBatches(
   const skipKnown = !options.forceFullRescan && knownUris.size > 0;
 
   const pendingDirs = rootEntries;
+  let directoryCursor = 0;
   const batch: VideoDraft[] = [];
   let total = 0;
   let skipped = 0;
   let scannedDirCount = 0;
   const scanStart = Date.now();
 
-  while (pendingDirs.length > 0) {
+  while (directoryCursor < pendingDirs.length) {
     if (scannedDirCount >= MAX_SCANNED_DIRECTORIES) {
       console.warn(`[deviceMediaLibrary] Scan directory limit reached (${MAX_SCANNED_DIRECTORIES}); stopping safely.`);
       break;
     }
 
-    const directory = pendingDirs.shift();
+    const directory = pendingDirs[directoryCursor++];
+    scannedDirCount += 1;
     if (!directory) continue;
 
     let entries: RNFS.ReadDirItem[] = [];
@@ -266,7 +268,6 @@ export async function syncDeviceMediaLibraryInBatches(
       continue;
     }
 
-    scannedDirCount += 1;
     if (scannedDirCount % DIRECTORY_YIELD_INTERVAL === 0) {
       await pauseForUiFrame();
     }

@@ -168,26 +168,15 @@ export async function deletePlaylist(id: string) {
 export async function addToPlaylist(playlistId: string, videoId: string) {
   await initDB();
 
-  const existing = await db.getFirstAsync<{ id: number }>(
-    `SELECT id FROM PlaylistItems WHERE playlistId = ? AND videoId = ?`,
-    [playlistId, videoId]
-  );
-
-  if (existing?.id) return false;
-
-  const result = await db.getFirstAsync<{ maxPos: number | null }>(
-    `SELECT MAX(position) AS maxPos FROM PlaylistItems WHERE playlistId = ?`,
-    [playlistId]
-  );
-
-  const position = Number(result?.maxPos ?? 0) + 1;
-
   const insertResult = await db.runAsync(
     `INSERT INTO PlaylistItems (playlistId, videoId, position, addedAt)
-     VALUES (?, ?, ?, ?)`,
-    [playlistId, videoId, position, Date.now()]
+     SELECT ?, ?, COALESCE(MAX(position), 0) + 1, ?
+     FROM PlaylistItems WHERE playlistId = ?
+     HAVING NOT EXISTS (
+       SELECT 1 FROM PlaylistItems WHERE playlistId = ? AND videoId = ?
+     )`,
+    [playlistId, videoId, Date.now(), playlistId, playlistId, videoId]
   );
-
   return insertResult.changes > 0;
 }
 
@@ -286,12 +275,10 @@ export async function reorderPlaylist(
 ) {
   await initDB();
 
-  for (const [index, item] of items.entries()) {
-    await db.runAsync(
-      `UPDATE PlaylistItems
-       SET position = ?
-       WHERE playlistId = ? AND id = ?`,
-      [index + 1, playlistId, item.playlistItemId]
-    );
-  }
+  await db.runBatchAsync(items.map((item, index) => ({
+    sql: `UPDATE PlaylistItems
+          SET position = ?
+          WHERE playlistId = ? AND id = ?`,
+    params: [index + 1, playlistId, item.playlistItemId],
+  })));
 }

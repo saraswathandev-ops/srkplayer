@@ -81,41 +81,67 @@ export default function LibraryScreen() {
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
 
+  const videoRequestVersion = useRef(0);
+  const videoRequestBusy = useRef(false);
+
   const loadInitialVideos = useCallback(async () => {
+    const version = ++videoRequestVersion.current;
+    videoRequestBusy.current = true;
     setIsLoadingMore(true);
-    const results = await fetchVideosPage({ 
-      limit: PAGE_SIZE, 
-      offset: 0, 
-      mediaType: "video", 
-      query,
-      sortMode,
-    });
-    setPagedVideos(results);
-    setOffset(results.length);
-    setHasMore(results.length === PAGE_SIZE);
-    setIsLoadingMore(false);
+    try {
+      const results = await fetchVideosPage({
+        limit: PAGE_SIZE, offset: 0, mediaType: "video", query, sortMode,
+      });
+      if (version !== videoRequestVersion.current) return;
+      setPagedVideos(results);
+      setOffset(results.length);
+      setHasMore(results.length === PAGE_SIZE);
+    } catch (error) {
+      console.warn("Failed to load media page", error);
+    } finally {
+      if (version === videoRequestVersion.current) {
+        videoRequestBusy.current = false;
+        setIsLoadingMore(false);
+      }
+    }
   }, [fetchVideosPage, query, sortMode]);
 
   useEffect(() => {
-    if (browserMode === "videos") {
-      loadInitialVideos();
-    }
+    if (browserMode === "videos") void loadInitialVideos();
+    return () => {
+      videoRequestVersion.current++;
+      videoRequestBusy.current = false;
+    };
   }, [loadInitialVideos, browserMode]);
 
   const loadMoreVideos = useCallback(async () => {
-    if (!hasMore || isLoadingMore || browserMode !== "videos") return;
+    if (!hasMore || isLoadingMore || videoRequestBusy.current || browserMode !== "videos") return;
+    const version = videoRequestVersion.current;
+    videoRequestBusy.current = true;
     setIsLoadingMore(true);
-    const results = await fetchVideosPage({ 
-      limit: PAGE_SIZE, 
-      offset, 
-      mediaType: "video", 
-      query,
-      sortMode,
-    });
-    setPagedVideos(prev => [...prev, ...results]);
-    setOffset(prev => prev + results.length);
-    setHasMore(results.length === PAGE_SIZE);
-    setIsLoadingMore(false);
+    try {
+      const results = await fetchVideosPage({
+        limit: PAGE_SIZE, offset, mediaType: "video", query, sortMode,
+      });
+      if (version !== videoRequestVersion.current) return;
+      setPagedVideos(prev => {
+        const seen = new Set(prev.map(item => item.id));
+        return [...prev, ...results.filter(item => {
+          if (seen.has(item.id)) return false;
+          seen.add(item.id);
+          return true;
+        })];
+      });
+      setOffset(prev => prev + results.length);
+      setHasMore(results.length === PAGE_SIZE);
+    } catch (error) {
+      console.warn("Failed to load more media", error);
+    } finally {
+      if (version === videoRequestVersion.current) {
+        videoRequestBusy.current = false;
+        setIsLoadingMore(false);
+      }
+    }
   }, [hasMore, isLoadingMore, browserMode, fetchVideosPage, offset, query, sortMode]);
 
   const loadInitialFolders = useCallback(async () => {

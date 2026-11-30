@@ -429,7 +429,8 @@ export async function searchStoredVideos(query: string, limit = 50, offset = 0, 
   if (sortMode === "name") orderBy = "title COLLATE NOCASE ASC, rowid DESC";
   if (sortMode === "size") orderBy = "size DESC, rowid DESC";
 
-  const likeQuery = `%${normalizedQuery}%`;
+  const escapedQuery = normalizedQuery.replace(/[!%_]/g, (character) => `!${character}`);
+  const likeQuery = `%${escapedQuery}%`;
   const rows = await db.getAllAsync<VideoRow>(
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
@@ -438,10 +439,10 @@ export async function searchStoredVideos(query: string, limit = 50, offset = 0, 
      FROM Videos
      WHERE isDeleted = 0
        AND (
-         title LIKE ?
-         OR folder LIKE ?
-         OR artist LIKE ?
-         OR album LIKE ?
+         title LIKE ? ESCAPE '!'
+         OR folder LIKE ? ESCAPE '!'
+         OR artist LIKE ? ESCAPE '!'
+         OR album LIKE ? ESCAPE '!'
        )
      ORDER BY ${orderBy}
      LIMIT ? OFFSET ?`,

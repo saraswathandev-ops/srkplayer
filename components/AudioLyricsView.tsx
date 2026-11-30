@@ -17,6 +17,7 @@ export function AudioLyricsView({ track, position, onSeek, onClose }: Props) {
     const [loading, setLoading] = useState(true);
     const [source, setSource] = useState<string>('');
     const [error, setError] = useState(false);
+    const [synced, setSynced] = useState(false);
     const scrollRef = useRef<ScrollView>(null);
     const rowOffsets = useRef<Record<number, number>>({});
 
@@ -25,12 +26,15 @@ export function AudioLyricsView({ track, position, onSeek, onClose }: Props) {
         setLoading(true);
         setError(false);
         setLines([]);
+        setSynced(false);
+        rowOffsets.current = {};
         void getLyrics(track).then((result) => {
             if (cancelled) return;
             if (!result) setError(true);
             else {
                 setLines(result.lines);
                 setSource(result.source);
+                setSynced(result.synced);
             }
             setLoading(false);
         });
@@ -38,13 +42,16 @@ export function AudioLyricsView({ track, position, onSeek, onClose }: Props) {
     }, [track.id]);
 
     const activeIndex = useMemo(() => {
-        let index = -1;
-        for (let i = 0; i < lines.length; i += 1) {
-            if (position >= lines[i].time) index = i;
-            else break;
+        if (!synced || !Number.isFinite(position)) return -1;
+        let low = 0;
+        let high = lines.length;
+        while (low < high) {
+            const mid = Math.floor((low + high) / 2);
+            if (lines[mid].time <= position) low = mid + 1;
+            else high = mid;
         }
-        return index;
-    }, [lines, position]);
+        return low - 1;
+    }, [lines, position, synced]);
 
     useEffect(() => {
         if (activeIndex < 0) return;
@@ -83,6 +90,7 @@ export function AudioLyricsView({ track, position, onSeek, onClose }: Props) {
                             void getLyrics(track, true).then((result) => {
                                 setLines(result?.lines ?? []);
                                 setSource(result?.source ?? '');
+                                setSynced(result?.synced ?? false);
                                 setError(!result);
                                 setLoading(false);
                             });
@@ -97,13 +105,14 @@ export function AudioLyricsView({ track, position, onSeek, onClose }: Props) {
                 <ScrollView ref={scrollRef} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
                     <View style={styles.sourcePill}>
                         <Text style={[styles.sourceText, { color: colors.textSecondary }]}>
-                            {source === 'local' ? 'Offline lyrics' : 'LRCLIB synchronized lyrics'}
+                            {source === 'local' ? 'Offline lyrics' : synced ? 'LRCLIB synchronized lyrics' : 'LRCLIB plain lyrics'}
                         </Text>
                     </View>
                     {lines.map((line, index) => (
                         <Pressable
                             key={`${line.time}-${index}`}
-                            onPress={() => onSeek(line.time)}
+                            disabled={!synced}
+                            onPress={() => { if (synced) onSeek(line.time); }}
                             onLayout={(event) => { rowOffsets.current[index] = event.nativeEvent.layout.y; }}
                             style={styles.line}
                         >
