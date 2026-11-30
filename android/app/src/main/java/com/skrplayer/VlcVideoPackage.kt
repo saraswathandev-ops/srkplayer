@@ -47,6 +47,9 @@ internal class VlcVideoManager : SimpleViewManager<VlcVideoView>() {
     @ReactProp(name = "subtitleTrack", defaultInt = -2)
     fun setSubtitleTrack(view: VlcVideoView, track: Int) { view.subtitleTrack = track.takeIf { it >= -1 } }
 
+    @ReactProp(name = "audioDelayMs", defaultInt = 0)
+    fun setAudioDelayMs(view: VlcVideoView, delay: Int) { view.audioDelayMs = delay.coerceIn(-10000, 10000) }
+
     @ReactProp(name = "subtitleDelayMs", defaultInt = 0)
     fun setSubtitleDelayMs(view: VlcVideoView, delay: Int) { view.subtitleDelayMs = delay.coerceIn(-10000, 10000) }
 

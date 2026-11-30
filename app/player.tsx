@@ -552,6 +552,8 @@ export default function PlayerScreen() {
   const [externalSubtitle, setExternalSubtitle] = useState<{ uri: string; file: string; name: string }>();
   const [subtitleDelay, setSubtitleDelay] = useState<{ key: string; milliseconds: number } | null>(null);
   const [subtitleDelayRejected, setSubtitleDelayRejected] = useState(false);
+  const [audioDelay, setAudioDelay] = useState<{ key: string; milliseconds: number } | null>(null);
+  const [audioDelayRejected, setAudioDelayRejected] = useState(false);
   const [subtitleSheetVisible, setSubtitleSheetVisible] = useState(false);
   const [trackSheet, setTrackSheet] = useState<{ kind: "decoder" | "audio"; session: string } | null>(null);
   const [decoderMode, setDecoderMode] = useState<DecoderMode>("hwPlus");
@@ -853,6 +855,14 @@ export default function PlayerScreen() {
     setSubtitleDelayRejected(false);
     setSubtitleDelay({ key: subtitleDelayKey, milliseconds: Math.max(-10000, Math.min(10000, milliseconds)) });
   };
+  const audioDelayMs = audioDelay?.key === subtitleDelayKey ? audioDelay.milliseconds : 0;
+  const adjustAudioDelay = (milliseconds: number) => {
+    if (!useLibVlc || !validatedPlaybackUri || isLocked || !isCurrentPlaybackSession()) return;
+    const next = Math.max(-10000, Math.min(10000, milliseconds));
+    if (next === audioDelayMs) return;
+    setAudioDelayRejected(false);
+    setAudioDelay({ key: subtitleDelayKey, milliseconds: next });
+  };
   const chooseSubtitle = (track: number) => {
     if (!isCurrentPlaybackSession() || isLocked) return;
     if (validatedPlaybackUri) setSubtitleSelection({ uri: validatedPlaybackUri, track });
@@ -965,6 +975,8 @@ export default function PlayerScreen() {
     setSubtitleSheetVisible(false);
     setSubtitleDelay(null);
     setSubtitleDelayRejected(false);
+    setAudioDelay(null);
+    setAudioDelayRejected(false);
     setTrackSheet(null);
     setAudioTracks([]);
     setSelectedAudioTrackIndex(null);
@@ -3159,6 +3171,8 @@ const displayedPosition = seekPreviewPosition ?? position;
               softwareDecoding={effectiveSoftwareDecoding}
               subtitleTrack={subtitleTrack}
               subtitleDelayMs={subtitleDelayMs}
+              audioDelayMs={audioDelayMs}
+              onAudioDelayError={() => { if (isCurrentPlaybackSession()) setAudioDelayRejected(true); }}
               onSubtitleDelayError={() => { if (isCurrentPlaybackSession()) setSubtitleDelayRejected(true); }}
               subtitleFile={externalSubtitle?.uri === validatedPlaybackUri ? externalSubtitle?.file : undefined}
               onSubtitleError={() => { if (isCurrentPlaybackSession()) Alert.alert("Could not load subtitles", "Try an SRT or another supported subtitle file."); }}
@@ -3956,13 +3970,22 @@ const displayedPosition = seekPreviewPosition ?? position;
           visible
           title="Audio tracks"
           onClose={() => setTrackSheet(null)}
-          actions={audioTracks.length ? audioTracks.map(track => ({
+          actions={[
+            ...(audioTracks.length ? audioTracks.map(track => ({
+            section: "Audio tracks",
             key: String(track.index),
             title: getAudioTrackLabel(track),
             value: [track.language?.toUpperCase(), track.bitrate ? `${Math.round(track.bitrate / 1000)} kbps` : undefined, safeSelectedAudioTrackIndex === track.index ? "Selected" : undefined].filter(Boolean).join(" · ") || undefined,
             active: safeSelectedAudioTrackIndex === track.index,
             onPress: () => chooseAudioTrack(track.index),
-          })) : [{ key: "empty", title: "No audio tracks reported", value: "Tracks may appear when playback loads", disabled: true, onPress: () => undefined }]}
+          })) : [{ key: "empty", section: "Audio tracks", title: "No audio tracks reported", value: "Tracks may appear when playback loads", disabled: true, onPress: () => undefined }]),
+            ...(useLibVlc ? [
+              { key: "audio-offset", section: "Audio synchronization", title: "Requested offset", value: `${audioDelayMs > 0 ? "+" : ""}${(audioDelayMs / 1000).toFixed(2)} s${audioDelayRejected ? " · Not accepted by decoder" : ""}`, disabled: true, onPress: () => undefined },
+              { key: "audio-earlier", section: "Audio synchronization", title: "Play earlier · −0.10 s", disabled: audioDelayMs <= -10000, onPress: () => adjustAudioDelay(audioDelayMs - 100) },
+              { key: "audio-later", section: "Audio synchronization", title: "Play later · +0.10 s", disabled: audioDelayMs >= 10000, onPress: () => adjustAudioDelay(audioDelayMs + 100) },
+              { key: "audio-reset", section: "Audio synchronization", title: "Reset offset", disabled: audioDelayMs === 0, onPress: () => adjustAudioDelay(0) },
+            ] : [{ key: "audio-sync-unavailable", section: "Audio synchronization", title: "Audio offset unavailable", value: "This Media3 adapter does not expose audio delay", disabled: true, onPress: () => undefined }]),
+          ]}
         />
       ) : null}
 

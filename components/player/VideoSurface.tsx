@@ -24,7 +24,7 @@ type Metadata = {
 };
 type VlcEvent =
   | ({ type: "load" | "metadata" | "tracks" } & Metadata)
-  | { type: "loadStart" | "end" | "error" | "subtitleError" | "subtitleDelayError" }
+  | { type: "loadStart" | "end" | "error" | "subtitleError" | "subtitleDelayError" | "audioDelayError" }
   | { type: "buffer"; buffering: boolean }
   | { type: "progress"; positionMs: number; durationMs: number };
 
@@ -40,6 +40,7 @@ type NativeProps = ViewProps & {
   subtitleTrack?: number;
   subtitleFile?: string;
   subtitleDelayMs?: number;
+  audioDelayMs?: number;
   resizeMode?: string;
   softwareDecoding?: boolean;
   onVlcEvent: (event: NativeSyntheticEvent<VlcEvent>) => void;
@@ -59,12 +60,14 @@ type VideoSurfaceProps = ReactVideoProps & {
   subtitleFile?: string;
   subtitleDelayMs?: number;
   onSubtitleDelayError?: () => void;
+  audioDelayMs?: number;
+  onAudioDelayError?: () => void;
   onSubtitleError?: () => void;
   onSubtitleTracks?: (tracks: SubtitleTrack[]) => void;
 };
 
 const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function VideoSurface(
-  { engine, sessionId, softwareDecoding, subtitleTrack, subtitleFile, subtitleDelayMs, onSubtitleDelayError, onSubtitleTracks, onSubtitleError, ...props },
+  { engine, sessionId, softwareDecoding, subtitleTrack, subtitleFile, subtitleDelayMs, audioDelayMs, onAudioDelayError, onSubtitleDelayError, onSubtitleTracks, onSubtitleError, ...props },
   ref
 ) {
   const vlcRef = useRef<React.ElementRef<NonNullable<typeof NativeVlc>>>(null);
@@ -123,6 +126,9 @@ const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function Vid
       case "end":
         props.onEnd?.();
         break;
+      case "audioDelayError":
+        onAudioDelayError?.();
+        break;
       case "subtitleDelayError":
         onSubtitleDelayError?.();
         break;
@@ -153,6 +159,7 @@ const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function Vid
       subtitleTrack={subtitleTrack}
       subtitleFile={subtitleFile}
       subtitleDelayMs={subtitleDelayMs}
+      audioDelayMs={audioDelayMs}
       resizeMode={props.resizeMode}
       softwareDecoding={softwareDecoding}
       onVlcEvent={onVlcEvent}
