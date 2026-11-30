@@ -177,7 +177,10 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
                 ended = false
                 appliedVolume = null
                 applyVolume(current)
-                if (!isAttachedToWindow || paused || (hostPaused && !backgroundPlay)) current.pause()
+                if (!isAttachedToWindow || paused || (hostPaused && !backgroundPlay)) {
+                    playRequested = false
+                    current.pause()
+                }
                 sendLoad(current)
                 sendBuffering(false)
             }
@@ -203,6 +206,8 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
             }
             MediaPlayer.Event.EndReached -> {
                 if (repeat && isAttachedToWindow && !paused && (!hostPaused || backgroundPlay)) {
+                    // Keep the requested state aligned with the repeat restart.
+                    playRequested = true
                     current.stop()
                     current.play()
                 } else {
