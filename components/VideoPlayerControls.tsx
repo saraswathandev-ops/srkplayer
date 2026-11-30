@@ -60,6 +60,11 @@ type Props = {
   onSpeedChange: () => void;
   onToggleMute: () => void;
   onToggleLoop: () => void;
+  abStart?: number;
+  abEnd?: number;
+  onMarkAbStart?: () => void;
+  onMarkAbEnd?: () => void;
+  onClearAb?: () => void;
   onToggleContentFit: () => void;
   onToggleUtilityRail: () => void;
   onToggleQuickActions: () => void;
@@ -118,6 +123,7 @@ export function VideoPlayerControls({
   onSpeedChange,
   onToggleMute,
   onToggleLoop,
+  abStart, abEnd, onMarkAbStart, onMarkAbEnd, onClearAb,
   onToggleContentFit,
   onToggleUtilityRail,
   onToggleQuickActions,
@@ -327,6 +333,19 @@ export function VideoPlayerControls({
       onPress: () => triggerAction(onToggleLoop),
       active: loopMode !== "none",
     });
+    if (onMarkAbStart) {
+      add("Playback", {
+        key: "ab-a", title: "A–B repeat · Set A", value: abStart === undefined ? "Choose start at current position" : formatDuration(abStart),
+        active: abStart !== undefined, onPress: () => triggerAction(onMarkAbStart),
+      });
+      add("Playback", {
+        key: "ab-b", title: "A–B repeat · Set B", value: abEnd === undefined ? "Choose end at current position" : formatDuration(abEnd),
+        active: abEnd !== undefined, disabled: !onMarkAbEnd, onPress: () => triggerAction(onMarkAbEnd),
+      });
+      if (onClearAb) add("Playback", {
+        key: "ab-clear", title: "Clear A–B repeat", value: abEnd === undefined ? "Start marked" : "Repeat active", onPress: () => triggerAction(onClearAb),
+      });
+    }
     add("Audio & subtitles", {
       key: "mute",
       title: "Mute",
@@ -461,6 +480,7 @@ export function VideoPlayerControls({
     });
     return Object.values(sections).flat();
   }, [
+    abStart, abEnd, onMarkAbStart, onMarkAbEnd, onClearAb,
     audioTrackLabel, backgroundPlay, decoderMode, forcedAspectRatio, isAudioMode, isMuted, loopIcon,
     loopLabel, loopMode, nightMode, orientationLabel, sleepTimerRemaining, speed, trimLabel, volumeBoost,
     zoomLabel, onConvertAudioAction, onCycleAudioTrack, onCycleDecoderMode, onCycleOrientation,

@@ -491,6 +491,14 @@ export default function PlayerScreen() {
   const [activeVideoId, setActiveVideoId] = useState(routeVideoId);
   const [isPlaying, setIsPlaying] = useState(settings.autoPlay);
   const [position, setPosition] = useState(0);
+  const [abRepeat, setAbRepeat] = useState<{ session: string; a: number; b: number | null } | null>(null);
+  const abRepeatRef = useRef<typeof abRepeat>(null);
+  const abJumpRef = useRef({ lastJump: 0, attempts: 0 });
+  const updateAbRepeat = useCallback((next: typeof abRepeat) => {
+    abRepeatRef.current = next;
+    abJumpRef.current = { lastJump: 0, attempts: 0 };
+    setAbRepeat(next);
+  }, []);
   const [duration, setDuration] = useState(0);
   const [sourceDuration, setSourceDuration] = useState(0);
   const [seekPreviewPosition, setSeekPreviewPosition] = useState<number | null>(null);
@@ -837,6 +845,13 @@ export default function PlayerScreen() {
   );
   const trackSheetSession = JSON.stringify([videoId, validatedPlaybackUri, useLibVlc, effectiveSoftwareDecoding]);
   const isCurrentPlaybackSession = usePlaybackSessionGuard(trackSheetSession);
+  const abSupported = !isAudioMode && !video?.isClip && !!validatedPlaybackUri &&
+    /^(file|content):/i.test(validatedPlaybackUri) && Number.isFinite(duration) && duration >= 3;
+  const currentAb = abSupported && abRepeat?.session === trackSheetSession ? abRepeat : null;
+  const abActive = currentAb?.b != null;
+  useEffect(() => {
+    if (abRepeatRef.current && abRepeatRef.current.session !== trackSheetSession) updateAbRepeat(null);
+  }, [trackSheetSession, updateAbRepeat]);
   const activeTrackSheet = !isLocked && validatedPlaybackUri && trackSheet?.session === trackSheetSession
     ? trackSheet.kind
     : null;
@@ -977,6 +992,7 @@ export default function PlayerScreen() {
     setSubtitleDelayRejected(false);
     setAudioDelay(null);
     setAudioDelayRejected(false);
+    updateAbRepeat(null);
     setTrackSheet(null);
     setAudioTracks([]);
     setSelectedAudioTrackIndex(null);
@@ -993,7 +1009,7 @@ export default function PlayerScreen() {
       startScale: MIN_PINCH_SCALE,
       hasChanged: false,
     };
-  }, [settings.rememberPosition, videoId]);
+  }, [settings.rememberPosition, updateAbRepeat, videoId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1369,6 +1385,7 @@ export default function PlayerScreen() {
       }
 
       if (nextState === "background" || nextState === "inactive") {
+        if (abRepeatRef.current) updateAbRepeat(null);
         if (settings.rememberPosition && nextPosition > 0) {
           void updateLastPosition(
             videoId,
@@ -1446,7 +1463,7 @@ export default function PlayerScreen() {
     });
 
     return () => subscription.remove();
-  }, [
+  }, [updateAbRepeat, 
     player,
     position,
     sourceDuration,
@@ -1753,6 +1770,8 @@ export default function PlayerScreen() {
       if (!player) return;
       const safeDuration = duration > 0 ? duration : Math.max(nextPosition, 0);
       const clamped = clamp(nextPosition, 0, safeDuration || 0);
+      const range = abRepeatRef.current;
+      if (range?.b != null && (clamped < range.a || clamped >= range.b)) updateAbRepeat(null);
       const absolutePosition = getAbsolutePlaybackPosition(
         video,
         clamped,
@@ -1767,8 +1786,32 @@ export default function PlayerScreen() {
       }
       setPosition(clamped);
     },
-    [clearSeekPreview, duration, player, sourceDuration, video]
+    [clearSeekPreview, duration, player, sourceDuration, updateAbRepeat, video]
   );
+
+  const markAbPoint = (point: "a" | "b") => {
+    if (!abSupported || !isCurrentPlaybackSession() || isLocked || !player || AppState.currentState !== "active" || autoPlayCountdownActiveRef.current) return;
+    const time = clamp(player.currentTime, 0, duration);
+    if (!Number.isFinite(time)) return;
+    if (point === "a") {
+      if (time > duration - 3) {
+        Alert.alert("Choose an earlier start", "Leave at least three seconds before the end of the video.");
+        return;
+      }
+      updateAbRepeat({ session: trackSheetSession, a: time, b: null });
+      setQuickActionsExpanded(false);
+      return;
+    }
+    const range = abRepeatRef.current;
+    if (!range || range.session !== trackSheetSession) return;
+    if (time < range.a + 1 || time > duration - 2) {
+      Alert.alert("Invalid repeat range", "Point B must be at least one second after A and two seconds before the video ends.");
+      return;
+    }
+    updateAbRepeat({ ...range, b: time });
+    setQuickActionsExpanded(false);
+    handleSeek(range.a);
+  };
 
   const handleScrubbingChange = useCallback((isScrubbing: boolean) => {
     isScrubbingRef.current = isScrubbing;
@@ -2010,13 +2053,14 @@ export default function PlayerScreen() {
 
   const handleToggleLoop = useCallback(() => {
     if (!player) return;
+    if (abRepeatRef.current) updateAbRepeat(null);
     const modes: ("none" | "one" | "all")[] = ["none", "one", "all"];
     const currentIndex = modes.indexOf(loopMode);
     const nextMode = modes[(currentIndex + 1) % modes.length];
     setLoopMode(nextMode);
     player.loop = Boolean(!video?.isClip && (nextMode === "one" || (nextMode === "all" && videoQueueRef.current.length <= 1)));
     void updateSettings({ loopMode: nextMode });
-  }, [loopMode, player, updateSettings, video?.isClip]);
+  }, [loopMode, player, updateAbRepeat, updateSettings, video?.isClip]);
 
   const handleToggleContentFit = useCallback(() => {
     if (isAudioMode) {
@@ -2816,6 +2860,12 @@ export default function PlayerScreen() {
           }
         }
 
+        const activeRange = abRepeatRef.current;
+        if (activeRange?.b != null && activeRange.session === trackSheetSession && AppState.currentState === "active") {
+          wasPlayingRef.current = nextIsPlaying;
+          return; // A–B repeat owns completion while active.
+        }
+
         const clipReachedEnd =
           clipEndPosition !== null &&
           nextAbsolutePosition >= Math.max(clipEndPosition - 0.2, clipStartOffset);
@@ -2874,6 +2924,7 @@ export default function PlayerScreen() {
     nextVideo,
     player,
     navigation,
+    trackSheetSession,
     seekPreviewPosition,
     clipEndPosition,
     clipStartOffset,
@@ -3195,7 +3246,7 @@ const displayedPosition = seekPreviewPosition ?? position;
               playInBackground={settings.backgroundPlay}
               playWhenInactive={settings.backgroundPlay}
               ignoreSilentSwitch="ignore"
-              repeat={player?.loop ?? false}
+              repeat={!abActive && (player?.loop ?? false)}
               rate={speed}
               volume={player?.volume ?? 1}
               muted={player?.muted ?? false}
@@ -3228,6 +3279,27 @@ const displayedPosition = seekPreviewPosition ?? position;
                     Math.abs(data.currentTime - pendingSeekAbsoluteRef.current) < 0.75
                   ) {
                     pendingSeekAbsoluteRef.current = null;
+                  }
+                  const range = abRepeatRef.current;
+                  if (range?.b != null && range.session === trackSheetSession &&
+                      AppState.currentState === "active" && playerRef.current?.playing &&
+                      !isScrubbingRef.current && gestureRef.current.mode !== "seek" &&
+                      Number.isFinite(data.currentTime)) {
+                    const jump = abJumpRef.current;
+                    if (data.currentTime < range.b) {
+                      if (data.currentTime <= range.a + 0.75) jump.attempts = 0;
+                    } else if (Date.now() - jump.lastJump >= 1200) {
+                      if (jump.attempts >= 3) {
+                        updateAbRepeat(null);
+                        showHud("seek", "A–B repeat stopped: seek not confirmed", 0.1);
+                      } else {
+                        jump.lastJump = Date.now();
+                        jump.attempts += 1;
+                        pendingSeekAbsoluteRef.current = range.a;
+                        playerRef.current.currentTime = range.a;
+                        setPosition(range.a);
+                      }
+                    }
                   }
                 } catch (e) {
                   console.error("Progress update failed:", e);
@@ -3275,6 +3347,15 @@ const displayedPosition = seekPreviewPosition ?? position;
               }}
               onEnd={() => {
                 if (!isCurrentPlaybackSession()) return;
+                if (abRepeatRef.current?.b != null && abRepeatRef.current.session === trackSheetSession) {
+                  updateAbRepeat(null);
+                  completionHandledVideoId.current = videoId ?? null;
+                  wasPlayingRef.current = false;
+                  playerRef.current?.pause();
+                  setIsPlaying(false);
+                  showHud("seek", "A–B repeat stopped at end of media", 0.1);
+                  return;
+                }
                 try {
                   const shim = playerRef.current as any;
                   if (shim) shim._setPlaying?.(false);
@@ -4017,6 +4098,11 @@ const displayedPosition = seekPreviewPosition ?? position;
         audioTrackLabel={audioTrackLabel}
         onToggleMute={handleToggleMute}
         onToggleLoop={handleToggleLoop}
+        abStart={currentAb?.a}
+        abEnd={currentAb?.b ?? undefined}
+        onMarkAbStart={abSupported ? () => markAbPoint("a") : undefined}
+        onMarkAbEnd={abSupported && currentAb ? () => markAbPoint("b") : undefined}
+        onClearAb={currentAb ? () => updateAbRepeat(null) : undefined}
         onToggleContentFit={handleToggleContentFit}
         onToggleUtilityRail={handleToggleUtilityRail}
         onToggleQuickActions={handleToggleQuickActions}
