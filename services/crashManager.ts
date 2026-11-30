@@ -10,7 +10,16 @@ export const LOG_FILE_PATH = `${RNFS.DocumentDirectoryPath}/crash_logs.txt`;
 
 function toError(input: unknown): Error {
   if (input instanceof Error) return input;
-  return new Error(typeof input === 'string' ? input : JSON.stringify(input));
+  if (typeof input === 'string') return new Error(input);
+  try {
+    return new Error(JSON.stringify(input) ?? String(input));
+  } catch {
+    try {
+      return new Error(String(input));
+    } catch {
+      return new Error('Unknown non-Error exception');
+    }
+  }
 }
 
 async function appendLog(entry: string): Promise<void> {
@@ -34,7 +43,8 @@ export async function recordFatalCrash(error: unknown, context?: string): Promis
   const safeError = toError(error);
   try {
     const countStr = await AsyncStorage.getItem(CRASH_COUNT_KEY);
-    const count = countStr ? parseInt(countStr, 10) : 0;
+    const parsedCount = Number(countStr ?? 0);
+    const count = Number.isSafeInteger(parsedCount) && parsedCount >= 0 ? parsedCount : 0;
     await AsyncStorage.setItem(CRASH_COUNT_KEY, (count + 1).toString());
 
     const timestamp = new Date().toISOString();
@@ -74,7 +84,8 @@ export async function forceResetApp() {
 export async function checkAndHandleCrashLoop() {
   try {
     const countStr = await AsyncStorage.getItem(CRASH_COUNT_KEY);
-    const count = countStr ? parseInt(countStr, 10) : 0;
+    const parsedCount = Number(countStr ?? 0);
+    const count = Number.isSafeInteger(parsedCount) && parsedCount >= 0 ? parsedCount : 0;
     
     if (count >= 5) {
       await AsyncStorage.setItem(CRASH_RECOVERY_LEVEL_KEY, 'manual-db-reset-recommended');
@@ -131,7 +142,7 @@ export function setupGlobalCrashHandler() {
     getGlobalHandler?: () => ((error: unknown, isFatal?: boolean) => void) | undefined;
     setGlobalHandler?: (handler: (error: unknown, isFatal?: boolean) => void) => void;
   } }).ErrorUtils;
-  if (!errorUtils || typeof errorUtils.getGlobalHandler !== 'function') {
+  if (!errorUtils || typeof errorUtils.getGlobalHandler !== 'function' || typeof errorUtils.setGlobalHandler !== 'function') {
     console.warn("Global crash handler could not be set up.");
     return;
   }
