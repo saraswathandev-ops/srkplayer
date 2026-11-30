@@ -22,7 +22,7 @@ interface AudioPlayerBarProps {
 }
 
 export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
-    const { colors } = useAppTheme();
+    const { colors, isDark } = useAppTheme();
     const navigation = useNavigation<any>();
     const { settings } = usePlayer();
     const { isPlaying, playPause, skipToNext, skipToPrev, stopPlayer } = useTrackPlayer();
@@ -105,8 +105,8 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
             style={[
                 styles.container,
                 {
-                    backgroundColor: colors.card,
-                    borderTopColor: colors.border,
+                    backgroundColor: isDark ? 'rgba(20, 24, 34, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+                    borderColor: colors.border,
                     bottom: bottomInset,
                     transform: [{ translateY: slideAnim }],
                 },
@@ -114,7 +114,7 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
         >
             {/* Background Artwork Overlay (Subtle) */}
             {artwork && (
-                <View style={styles.bgOverlay}>
+                <View pointerEvents="none" style={styles.bgOverlay}>
                     <FastImage
                         source={{ uri: artwork }}
                         style={styles.bgImage}
@@ -157,7 +157,7 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
                 </View>
             </TouchableOpacity>
 
-            <View style={styles.progressRail} pointerEvents="none">
+            <View style={[styles.progressRail, { backgroundColor: colors.border }]} pointerEvents="none">
                 <View
                     style={[
                         styles.progressFill,
@@ -219,7 +219,7 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
                     onPress={() => void stopPlayer()}
                     style={({ pressed }) => [
                         styles.closeBtn,
-                        { opacity: pressed ? 0.6 : 1 },
+                        { backgroundColor: colors.border, opacity: pressed ? 0.6 : 1 },
                     ]}
                     hitSlop={8}
                 >
@@ -236,7 +236,7 @@ const styles = StyleSheet.create({
         left: 12,
         right: 12,
         height: 64,
-        borderRadius: 16,
+        borderRadius: 22,
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 12,
@@ -270,7 +270,7 @@ const styles = StyleSheet.create({
     artworkWrap: {
         width: 44,
         height: 44,
-        borderRadius: 10,
+        borderRadius: 13,
         alignItems: 'center',
         justifyContent: 'center',
         overflow: 'hidden',
@@ -329,9 +329,9 @@ const styles = StyleSheet.create({
         marginLeft: 2,
     },
     playBtn: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
+        width: 44,
+        height: 44,
+        borderRadius: 22,
         alignItems: 'center',
         justifyContent: 'center',
         shadowColor: '#000',
