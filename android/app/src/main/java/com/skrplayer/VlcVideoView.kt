@@ -30,6 +30,8 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
     var audioTrack: Int? = null
     var subtitleTrack: Int? = null
     var subtitleFile: String? = null
+    var subtitleDelayMs = 0
+    private var attemptedSubtitleDelayMs: Int? = null
     var resizeMode = "contain"
     var softwareDecoding = false
     private val videoLayout = VLCVideoLayout(reactContext)
@@ -85,6 +87,7 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
             playRequested = false
             appliedSubtitleFile = null
             attemptedSubtitleFile = null
+            attemptedSubtitleDelayMs = null
             pendingSeek = null
             lastProgress = 0L
             lastBuffering = null
@@ -111,7 +114,10 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
             appliedResizeMode = resizeMode
         }
         applyTracks(current)
-        if (loaded) applySubtitleFile(current)
+        if (loaded) {
+            applySubtitleFile(current)
+            applySubtitleDelay(current)
+        }
         if (shouldPlay == playRequested || ended) return
         playRequested = shouldPlay
         if (shouldPlay) current.play() else current.pause()
@@ -223,8 +229,18 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
         if (loaded) return
         loaded = true
         applySubtitleFile(current)
+        applySubtitleDelay(current)
         if (current.isSeekable) pendingSeek?.let(::seek)
         sendMetadata(current, "load")
+    }
+
+    private fun applySubtitleDelay(current: MediaPlayer) {
+        // LibVLC expects microseconds, whereas the UI uses milliseconds.
+        // Avoid resubmitting an unchanged offset on each progress render.
+        val target = subtitleDelayMs
+        if (attemptedSubtitleDelayMs == target) return
+        attemptedSubtitleDelayMs = target
+        if (!current.setSpuDelay(target.toLong() * 1000L) && target != 0) emit("subtitleDelayError")
     }
 
     private fun applySubtitleFile(current: MediaPlayer) {

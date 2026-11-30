@@ -24,7 +24,7 @@ type Metadata = {
 };
 type VlcEvent =
   | ({ type: "load" | "metadata" | "tracks" } & Metadata)
-  | { type: "loadStart" | "end" | "error" | "subtitleError" }
+  | { type: "loadStart" | "end" | "error" | "subtitleError" | "subtitleDelayError" }
   | { type: "buffer"; buffering: boolean }
   | { type: "progress"; positionMs: number; durationMs: number };
 
@@ -39,6 +39,7 @@ type NativeProps = ViewProps & {
   audioTrack?: number;
   subtitleTrack?: number;
   subtitleFile?: string;
+  subtitleDelayMs?: number;
   resizeMode?: string;
   softwareDecoding?: boolean;
   onVlcEvent: (event: NativeSyntheticEvent<VlcEvent>) => void;
@@ -56,12 +57,14 @@ type VideoSurfaceProps = ReactVideoProps & {
   softwareDecoding?: boolean;
   subtitleTrack?: number;
   subtitleFile?: string;
+  subtitleDelayMs?: number;
+  onSubtitleDelayError?: () => void;
   onSubtitleError?: () => void;
   onSubtitleTracks?: (tracks: SubtitleTrack[]) => void;
 };
 
 const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function VideoSurface(
-  { engine, sessionId, softwareDecoding, subtitleTrack, subtitleFile, onSubtitleTracks, onSubtitleError, ...props },
+  { engine, sessionId, softwareDecoding, subtitleTrack, subtitleFile, subtitleDelayMs, onSubtitleDelayError, onSubtitleTracks, onSubtitleError, ...props },
   ref
 ) {
   const vlcRef = useRef<React.ElementRef<NonNullable<typeof NativeVlc>>>(null);
@@ -120,6 +123,9 @@ const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function Vid
       case "end":
         props.onEnd?.();
         break;
+      case "subtitleDelayError":
+        onSubtitleDelayError?.();
+        break;
       case "subtitleError":
         onSubtitleError?.();
         break;
@@ -146,6 +152,7 @@ const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function Vid
       audioTrack={typeof selectedTrack === "number" ? selectedTrack : undefined}
       subtitleTrack={subtitleTrack}
       subtitleFile={subtitleFile}
+      subtitleDelayMs={subtitleDelayMs}
       resizeMode={props.resizeMode}
       softwareDecoding={softwareDecoding}
       onVlcEvent={onVlcEvent}

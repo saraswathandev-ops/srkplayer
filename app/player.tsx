@@ -549,7 +549,9 @@ export default function PlayerScreen() {
   const [videoNaturalSize, setVideoNaturalSize] = useState<VideoNaturalSize | null>(null);
   const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
   const [subtitleSelection, setSubtitleSelection] = useState<{ uri: string; track?: number }>();
-  const [externalSubtitle, setExternalSubtitle] = useState<{ uri: string; file: string }>();
+  const [externalSubtitle, setExternalSubtitle] = useState<{ uri: string; file: string; name: string }>();
+  const [subtitleDelay, setSubtitleDelay] = useState<{ key: string; milliseconds: number } | null>(null);
+  const [subtitleDelayRejected, setSubtitleDelayRejected] = useState(false);
   const [subtitleSheetVisible, setSubtitleSheetVisible] = useState(false);
   const [trackSheet, setTrackSheet] = useState<{ kind: "decoder" | "audio"; session: string } | null>(null);
   const [decoderMode, setDecoderMode] = useState<DecoderMode>("hwPlus");
@@ -844,19 +846,27 @@ export default function PlayerScreen() {
   const subtitleTrack = subtitleSelection?.uri === validatedPlaybackUri
     ? subtitleSelection?.track
     : settings.defaultSubtitles ? undefined : -1;
+  const subtitleDelayKey = JSON.stringify([videoId, validatedPlaybackUri]);
+  const subtitleDelayMs = subtitleDelay?.key === subtitleDelayKey ? subtitleDelay.milliseconds : 0;
+  const adjustSubtitleDelay = (milliseconds: number) => {
+    if (!useLibVlc || !validatedPlaybackUri || isLocked || !isCurrentPlaybackSession()) return;
+    setSubtitleDelayRejected(false);
+    setSubtitleDelay({ key: subtitleDelayKey, milliseconds: Math.max(-10000, Math.min(10000, milliseconds)) });
+  };
   const chooseSubtitle = (track: number) => {
+    if (!isCurrentPlaybackSession() || isLocked) return;
     if (validatedPlaybackUri) setSubtitleSelection({ uri: validatedPlaybackUri, track });
     setSubtitleSheetVisible(false);
   };
   const importSubtitle = async () => {
     setSubtitleSheetVisible(false);
-    if (!validatedPlaybackUri) return;
+    if (!validatedPlaybackUri || isLocked || !isCurrentPlaybackSession()) return;
     try {
       const file = await DocumentPicker.pickSingle({ copyTo: "cachesDirectory" });
       if (!isCurrentPlaybackSession()) return;
       if (!file.fileCopyUri) throw new Error("Subtitle could not be copied");
       setSubtitleSelection({ uri: validatedPlaybackUri });
-      setExternalSubtitle({ uri: validatedPlaybackUri, file: file.fileCopyUri });
+      setExternalSubtitle({ uri: validatedPlaybackUri, file: file.fileCopyUri, name: file.name || "External subtitle" });
     } catch (error) {
       if (isCurrentPlaybackSession() && !DocumentPicker.isCancel(error)) {
         Alert.alert("Could not open subtitles", "Select an accessible subtitle file and try again.");
@@ -953,6 +963,8 @@ export default function PlayerScreen() {
     setVideoNaturalSize(null);
     setSubtitleTracks([]);
     setSubtitleSheetVisible(false);
+    setSubtitleDelay(null);
+    setSubtitleDelayRejected(false);
     setTrackSheet(null);
     setAudioTracks([]);
     setSelectedAudioTrackIndex(null);
@@ -1624,11 +1636,12 @@ export default function PlayerScreen() {
     setPropertiesPanelVisible(false);
     setTrimPanelVisible(false);
     setTrackSheet(null);
+    setSubtitleSheetVisible(false);
   }, []);
   const { controlsVisible, setControlsVisible, hideAllControls, scheduleHideControls } = usePlaybackControls({
     isPlaying,
     holdVisible: isLocked || Boolean(resumePrompt) || utilityRailExpanded ||
-      quickActionsExpanded || propertiesPanelVisible || trimPanelVisible || Boolean(activeTrackSheet),
+      quickActionsExpanded || propertiesPanelVisible || trimPanelVisible || Boolean(activeTrackSheet) || subtitleSheetVisible,
     timeout: CONTROL_TIMEOUT,
     onHide: closeControlPanels,
   });
@@ -3145,6 +3158,8 @@ const displayedPosition = seekPreviewPosition ?? position;
               sessionId={videoId}
               softwareDecoding={effectiveSoftwareDecoding}
               subtitleTrack={subtitleTrack}
+              subtitleDelayMs={subtitleDelayMs}
+              onSubtitleDelayError={() => { if (isCurrentPlaybackSession()) setSubtitleDelayRejected(true); }}
               subtitleFile={externalSubtitle?.uri === validatedPlaybackUri ? externalSubtitle?.file : undefined}
               onSubtitleError={() => { if (isCurrentPlaybackSession()) Alert.alert("Could not load subtitles", "Try an SRT or another supported subtitle file."); }}
               onSubtitleTracks={(tracks) => { if (isCurrentPlaybackSession()) setSubtitleTracks(tracks); }}
@@ -3899,20 +3914,25 @@ const displayedPosition = seekPreviewPosition ?? position;
         onCancel={handleCancelAudioConversion}
       />
 
-      {useLibVlc && subtitleSheetVisible ? (
+      {useLibVlc && subtitleSheetVisible && !isLocked && validatedPlaybackUri ? (
         <PlayerControlSheet
           visible
           title="Subtitles"
           onClose={() => setSubtitleSheetVisible(false)}
           actions={[
-            { key: "open", title: "Open subtitle file", onPress: () => void importSubtitle() },
-            { key: "off", title: "Off", active: !subtitleTracks.some((track) => track.selected), onPress: () => chooseSubtitle(-1) },
+            { key: "open", section: "External subtitles", title: "Open subtitle file", value: externalSubtitle?.uri === validatedPlaybackUri ? externalSubtitle.name : "Choose a file from your device", onPress: () => void importSubtitle() },
+            { key: "off", section: "Subtitle tracks", title: "Off", active: subtitleTrack === -1 || (subtitleTrack == null && !subtitleTracks.some((track) => track.selected)), onPress: () => chooseSubtitle(-1) },
             ...subtitleTracks.map((track, index) => ({
               key: String(track.index),
+              section: "Subtitle tracks",
               title: track.title || `Subtitle ${index + 1}`,
-              active: track.selected,
+              active: subtitleTrack === undefined ? track.selected : subtitleTrack === track.index,
               onPress: () => chooseSubtitle(track.index),
             })),
+            { key: "delay", section: "Synchronization", title: "Requested offset", value: `${subtitleDelayMs > 0 ? "+" : ""}${(subtitleDelayMs / 1000).toFixed(2)} s${subtitleDelayRejected ? " · Not accepted by decoder" : ""}`, disabled: true, onPress: () => undefined },
+            { key: "earlier", section: "Synchronization", title: "Show earlier · −0.25 s", disabled: subtitleDelayMs <= -10000, onPress: () => adjustSubtitleDelay(subtitleDelayMs - 250) },
+            { key: "later", section: "Synchronization", title: "Show later · +0.25 s", disabled: subtitleDelayMs >= 10000, onPress: () => adjustSubtitleDelay(subtitleDelayMs + 250) },
+            { key: "reset-delay", section: "Synchronization", title: "Reset offset", onPress: () => adjustSubtitleDelay(0) },
           ]}
         />
       ) : null}
