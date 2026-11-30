@@ -22,8 +22,15 @@ function toError(input: unknown): Error {
   }
 }
 
+function redactLog(entry: string): string {
+  return entry
+    .replace(/\b(?:file|content):\/\/[^\r\n]+/gi, '[redacted local URI]')
+    .replace(/\bhttps?:\/\/[^\s<>"']+/gi, '[redacted URL]')
+    .replace(/\b(?:authorization|api[_-]?key|access[_-]?token|password)\s*[:=]\s*(?:Bearer\s+)?[^\s,;]+/gi, '[redacted credential]');
+}
+
 async function appendLog(entry: string): Promise<void> {
-  await RNFS.appendFile(LOG_FILE_PATH, entry, 'utf8').catch(() => {});
+  await RNFS.appendFile(LOG_FILE_PATH, redactLog(entry), 'utf8').catch(() => {});
 }
 
 export async function logMessage(type: string, message: string, context?: string): Promise<void> {
