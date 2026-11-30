@@ -3,6 +3,7 @@ import FastImage from 'react-native-fast-image';
 import { useNavigation } from "@react-navigation/native";
 import React, { useEffect, useRef, useMemo, useState } from 'react';
 import {
+    AccessibilityInfo,
     Animated,
     Pressable,
     StyleSheet,
@@ -31,6 +32,19 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
 
     const slideAnim = useRef(new Animated.Value(80)).current;
     const wasVisible = useRef(false);
+    const reduceMotion = useRef(false);
+    useEffect(() => {
+        let active = true;
+        let changed = false;
+        const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
+            changed = true;
+            reduceMotion.current = value;
+        });
+        AccessibilityInfo.isReduceMotionEnabled().then(value => {
+            if (active && !changed) reduceMotion.current = value;
+        }).catch(() => undefined);
+        return () => { active = false; subscription.remove(); };
+    }, []);
     const hideDebounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [isMounted, setIsMounted] = useState(false);
     // Keep last non-null track so bar content stays valid during slide-out / debounce window
@@ -50,7 +64,10 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
             if (!wasVisible.current) {
                 wasVisible.current = true;
                 setIsMounted(true);
-                Animated.spring(slideAnim, {
+                slideAnim.stopAnimation();
+                if (reduceMotion.current) {
+                    slideAnim.setValue(0);
+                } else Animated.spring(slideAnim, {
                     toValue: 0,
                     useNativeDriver: true,
                     tension: 80,
@@ -60,13 +77,20 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
         } else if (wasVisible.current) {
             // Debounce hide by 450ms to absorb track-switch gaps (TrackPlayer.reset briefly sets activeTrack=undefined)
             hideDebounceTimer.current = setTimeout(() => {
+                hideDebounceTimer.current = null;
                 wasVisible.current = false;
+                slideAnim.stopAnimation();
+                if (reduceMotion.current) {
+                    slideAnim.setValue(80);
+                    setIsMounted(false);
+                    return;
+                }
                 Animated.timing(slideAnim, {
                     toValue: 80,
                     duration: 250,
                     useNativeDriver: true,
                 }).start(({ finished }) => {
-                    if (finished) setIsMounted(false);
+                    if (finished && !wasVisible.current) setIsMounted(false);
                 });
             }, 450);
         }
@@ -78,6 +102,8 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
             }
         };
     }, [isVisible, slideAnim]);
+
+    useEffect(() => () => { slideAnim.stopAnimation(); }, [slideAnim]);
 
     // Use last-known track during debounce/animation window so content never flashes to empty
     const displayTrack = activeTrack ?? lastTrackRef.current;
