@@ -23,7 +23,7 @@ interface AudioPlayerBarProps {
 }
 
 export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
-    const { colors, isDark } = useAppTheme();
+    const { colors, glass } = useAppTheme();
     const navigation = useNavigation<any>();
     const { settings } = usePlayer();
     const { isPlaying, playPause, skipToNext, skipToPrev, stopPlayer } = useTrackPlayer();
@@ -131,7 +131,7 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
             style={[
                 styles.container,
                 {
-                    backgroundColor: isDark ? 'rgba(20, 24, 34, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+                    backgroundColor: glass.elevated,
                     borderColor: colors.border,
                     bottom: bottomInset,
                     transform: [{ translateY: slideAnim }],
