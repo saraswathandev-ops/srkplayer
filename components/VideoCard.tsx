@@ -34,8 +34,8 @@ function VideoCardComponent({
   hideFavorite = false,
   trailing,
 }: Props) {
-  const { colors, isDark } = useAppTheme();
-  const glassSurface = isDark ? 'rgba(20, 24, 34, 0.88)' : 'rgba(255, 255, 255, 0.92)';
+  const { colors, glass } = useAppTheme();
+  const glassSurface = glass.card;
   const navigation = useNavigation<any>();
   const { toggleFavorite, removeVideo, setCurrentVideo, addVideo } = usePlayer();
   const [detailsExpanded, setDetailsExpanded] = useState(false);
