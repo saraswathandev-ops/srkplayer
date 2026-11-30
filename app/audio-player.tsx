@@ -396,8 +396,8 @@ const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(nu
             ) : null}
 
             <LinearGradient
-                colors={['transparent', `${colors.background}ee`, colors.background]}
-                locations={[0, 0.45, 1]}
+                colors={[`${colors.background}B8`, `${colors.background}E8`, colors.background]}
+                locations={[0, 0.48, 1]}
                 style={StyleSheet.absoluteFill}
             />
 
@@ -527,6 +527,8 @@ const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(nu
                     <Feather name="skip-back" size={27} color={colors.text} />
                 </Pressable>
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={isPlaying ? "Pause" : "Play"}
                     onPress={() => void playPause()}
                     style={({ pressed }) => [
                         styles.playBtn,
@@ -568,7 +570,7 @@ const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(nu
                 </Pressable>
             </View>
 
-            <View style={styles.secondaryRow}>
+            <View style={[styles.secondaryRow, { backgroundColor: isDark ? 'rgba(20,24,34,0.76)' : 'rgba(255,255,255,0.78)', borderColor: colors.border }]}>
                 <Pressable
                     onPress={() => {
                         setMenuVisible(false);
@@ -759,14 +761,14 @@ const styles = StyleSheet.create({
         marginVertical: 18,
     },
     artworkShadow: {
-        borderRadius: 22,
-        shadowOpacity: 0.45,
+        borderRadius: 28,
+        shadowOpacity: 0.28,
         shadowOffset: { width: 0, height: 8 },
         shadowRadius: 24,
-        elevation: 16,
+        elevation: 8,
     },
     artworkImage: {
-        borderRadius: 22,
+        borderRadius: 28,
     },
     artworkPlaceholder: {
         alignItems: 'center',
@@ -785,7 +787,7 @@ const styles = StyleSheet.create({
         minWidth: 0,
     },
     trackTitle: {
-        fontSize: 20,
+        fontSize: 24,
         fontFamily: 'Inter_700Bold',
     },
     artistName: {
@@ -855,9 +857,9 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     playBtn: {
-        width: 62,
-        height: 62,
-        borderRadius: 31,
+        width: 68,
+        height: 68,
+        borderRadius: 34,
         alignItems: 'center',
         justifyContent: 'center',
         elevation: 6,
@@ -890,6 +892,11 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         gap: 12,
+        flexWrap: 'wrap',
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 22,
+        borderWidth: StyleSheet.hairlineWidth,
         marginTop: 16,
     },
     secondaryBtn: {
