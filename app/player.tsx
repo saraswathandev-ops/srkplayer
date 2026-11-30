@@ -356,10 +356,16 @@ function buildHandoffQueue(
     uri: getPlaybackUri(item) ?? item.uri,
     mediaType: "video" as const,
   }));
-  const index = currentIndex >= 0 ? currentIndex : 0;
-  if (queue.length === 0) {
-    queue.push({ ...fallback, uri: fallbackUri ?? fallback.uri, mediaType: "video" as const });
+  const matchingIndex = queue.findIndex((item) => item.id === fallback.id);
+  if (matchingIndex >= 0) {
+    if (fallbackUri) queue[matchingIndex] = { ...queue[matchingIndex], uri: fallbackUri };
+    return { queue, index: matchingIndex };
   }
+  // The current video may not yet be in a refreshed queue.
+  const index = Number.isInteger(currentIndex)
+    ? Math.max(0, Math.min(currentIndex, queue.length))
+    : 0;
+  queue.splice(index, 0, { ...fallback, uri: fallbackUri ?? fallback.uri, mediaType: "video" as const });
   return { queue, index };
 }
 
