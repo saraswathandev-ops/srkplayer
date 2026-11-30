@@ -27,7 +27,7 @@ const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 
 function TabsRoot() {
-  const { colors, isDark } = useAppTheme();
+  const { colors, glass, isDark } = useAppTheme();
   const { settings } = usePlayer();
 
   const tabBarShowLabel =
@@ -78,7 +78,7 @@ function TabsRoot() {
           height: Platform.OS === "android" ? 68 : 82,
           paddingTop: 7,
           paddingBottom: Platform.OS === "android" ? 8 : 22,
-          backgroundColor: isDark ? "rgba(20, 24, 34, 0.96)" : "rgba(255, 255, 255, 0.97)",
+          backgroundColor: glass.dock,
           borderColor: colors.border,
           borderWidth: StyleSheet.hairlineWidth,
           borderTopWidth: StyleSheet.hairlineWidth,
