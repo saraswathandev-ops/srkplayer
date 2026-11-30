@@ -572,6 +572,7 @@ export default function PlayerScreen() {
   const hasRestoredPosition = useRef(false);
   const isMounted = useRef(true);
   const backgroundPlayRef = useRef(settings.backgroundPlay);
+  const backgroundHandoffRef = useRef<{ videoId: string; active: boolean } | null>(null);
   const lastSavedPosition = useRef(0);
   const completionHandledVideoId = useRef<string | null>(null);
   const playbackErrorHandledVideoId = useRef<string | null>(null);
@@ -1310,10 +1311,7 @@ export default function PlayerScreen() {
     if (!player) return;
     if (!videoId) return;
 
-    let backgroundHandoffState: {
-      active: boolean;
-      position: number;
-    } = { active: false, position: 0 };
+    const isBackground = () => AppState.currentState === "background" || AppState.currentState === "inactive";
 
     const subscription = AppState.addEventListener("change", async (nextState) => {
       let nextPosition = position;
@@ -1338,22 +1336,25 @@ export default function PlayerScreen() {
           );
         }
 
-        if (settings.backgroundPlay && playbackUri && player.playing && isTrackPlayerAvailable) {
+        if (settings.backgroundPlay && playbackUri && player.playing && isTrackPlayerAvailable && !backgroundHandoffRef.current?.active) {
           try {
             const { queue, index } = buildHandoffQueue(videoQueue, video, playbackUri, currentIndex);
-            backgroundHandoffState.active = true;
+            backgroundHandoffRef.current = { videoId, active: true };
             await playAudio(queue, index);
+            if (!isBackground() || backgroundHandoffRef.current?.videoId !== videoId || !backgroundHandoffRef.current.active) return;
             await TrackPlayer.seekTo(player.currentTime);
             if (backgroundHandoffTimerRef.current) {
               clearTimeout(backgroundHandoffTimerRef.current);
             }
             backgroundHandoffTimerRef.current = setTimeout(async () => {
+              if (!isBackground() || backgroundHandoffRef.current?.videoId !== videoId || !backgroundHandoffRef.current.active) return;
               try {
                 player.pause();
                 await TrackPlayer.play();
               } catch (e) { }
             }, 100);
           } catch (e) {
+            if (backgroundHandoffRef.current?.videoId === videoId) backgroundHandoffRef.current = null;
             console.log("TrackPlayer background handoff failed", e);
           }
         } else if (!settings.backgroundPlay) {
@@ -1368,13 +1369,17 @@ export default function PlayerScreen() {
         // player continues via playInBackground={true} on the Video component.
       } else if (nextState === "active") {
         // Restore from TrackPlayer
-        if (backgroundHandoffState.active && isTrackPlayerAvailable && isTrackPlayerReady()) {
+        if (backgroundHandoffTimerRef.current) {
+          clearTimeout(backgroundHandoffTimerRef.current);
+          backgroundHandoffTimerRef.current = null;
+        }
+        if (backgroundHandoffRef.current?.active && backgroundHandoffRef.current.videoId === videoId && isTrackPlayerAvailable && isTrackPlayerReady()) {
           try {
             const currentTrackIndex = await TrackPlayer.getActiveTrackIndex();
             const trackPlayerPosition = await TrackPlayer.getPosition();
             const trackPlayerState = await TrackPlayer.getPlaybackState();
             await TrackPlayer.pause();
-            backgroundHandoffState.active = false;
+            backgroundHandoffRef.current = null;
 
             if (currentTrackIndex !== null && currentTrackIndex !== currentIndex) {
               const newTrack = await TrackPlayer.getTrack(currentTrackIndex);
