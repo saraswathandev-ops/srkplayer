@@ -56,7 +56,8 @@ const CUSTOM_THEME_SWATCHES = [
 export default function SettingsScreen() {
   const navigation = useNavigation<any>();
   const isFocused = useIsFocused();
-  const { colors } = useAppTheme();
+  const { colors, glass } = useAppTheme();
+  const glassSurface = glass.elevated;
   const { topPad, bottomPad } = useScreenSpacing();
   const { settings, updateSettings, clearOldHistory, clearMediaLibrary } = usePlayer();
   const swipeNavigation = useTabSwipeNavigation("settings");
@@ -302,7 +303,7 @@ export default function SettingsScreen() {
 
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scroll, { paddingBottom: bottomPad }]}>
           <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>Interface</Text>
-          <View style={styles.group}>
+          <View style={[styles.group, { backgroundColor: glassSurface, borderColor: colors.border }]}>
             <SettingRow
               icon={<Feather name="moon" size={16} color={colors.primary} />}
               label="App Theme"
@@ -368,7 +369,7 @@ export default function SettingsScreen() {
               label="Background Art"
               right={
                 <Switch
-                  value={settings.backgroundArtwork}
+                  accessibilityLabel="Background artwork" value={settings.backgroundArtwork}
                   onValueChange={() => toggle("backgroundArtwork")}
                   trackColor={{ true: colors.primary }}
                   thumbColor="#fff"
@@ -378,7 +379,7 @@ export default function SettingsScreen() {
           </View>
 
           <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>Playback & Gestures</Text>
-          <View style={styles.group}>
+          <View style={[styles.group, { backgroundColor: glassSurface, borderColor: colors.border }]}>
             {isVlcVideoAvailable ? (
               <>
                 <SettingRow
@@ -407,7 +408,7 @@ export default function SettingsScreen() {
           </View>
 
           <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>Swipe Gestures & Rebinding</Text>
-          <View style={styles.group}>
+          <View style={[styles.group, { backgroundColor: glassSurface, borderColor: colors.border }]}>
             <SettingRow
               icon={<Feather name="arrow-up-circle" size={16} color={colors.primary} />}
               label="Left Vertical Swipe"
@@ -451,25 +452,25 @@ export default function SettingsScreen() {
             <SettingRow
               icon={<Feather name="volume-2" size={16} color={colors.accent} />}
               label="Swipe Volume Enabled"
-              right={<Switch value={settings.swipeVolume} onValueChange={() => toggle("swipeVolume")} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
+              right={<Switch accessibilityLabel="Swipe volume control" value={settings.swipeVolume} onValueChange={() => toggle("swipeVolume")} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
             />
             <View style={[styles.separator, { backgroundColor: colors.border }]} />
             <SettingRow
               icon={<Ionicons name="sunny-outline" size={16} color={colors.accent} />}
               label="Swipe Brightness Enabled"
-              right={<Switch value={settings.swipeBrightness} onValueChange={() => toggle("swipeBrightness")} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
+              right={<Switch accessibilityLabel="Swipe brightness control" value={settings.swipeBrightness} onValueChange={() => toggle("swipeBrightness")} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
             />
             <View style={[styles.separator, { backgroundColor: colors.border }]} />
             <SettingRow
               icon={<Feather name="refresh-cw" size={16} color={colors.accent} />}
               label="Invert Vertical Swipe"
               sublabel="Swipe down to increase instead of up"
-              right={<Switch value={!!settings.invertVerticalSwipe} onValueChange={() => updateSettings({ invertVerticalSwipe: !settings.invertVerticalSwipe })} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
+              right={<Switch accessibilityLabel="Invert vertical swipe" value={!!settings.invertVerticalSwipe} onValueChange={() => updateSettings({ invertVerticalSwipe: !settings.invertVerticalSwipe })} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
             />
           </View>
 
           <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>Media Library</Text>
-          <View style={styles.group}>
+          <View style={[styles.group, { backgroundColor: glassSurface, borderColor: colors.border }]}>
             <SettingRow
               icon={<Feather name="database" size={16} color={colors.warning} />}
               label="Library Size"
@@ -502,7 +503,7 @@ export default function SettingsScreen() {
           </View>
 
           <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>Diagnostics</Text>
-          <View style={styles.group}>
+          <View style={[styles.group, { backgroundColor: glassSurface, borderColor: colors.border }]}>
             <SettingRow
               icon={<Feather name="file-text" size={16} color={colors.primary} />}
               label="Crash Logs"
@@ -514,7 +515,7 @@ export default function SettingsScreen() {
 
           <View style={[styles.versionBadge, { backgroundColor: colors.card }]}>
             <Feather name="zap" size={14} color={colors.primary} />
-            <Text style={[styles.versionText, { color: colors.textSecondary }]}>SKR Player | v1.0.1</Text>
+            <Text style={[styles.versionText, { color: colors.textSecondary }]}>SRK Player | v1.0.1</Text>
           </View>
           <Text style={[styles.authorText, { color: colors.textSecondary }]}>Author: Saraswathan</Text>
         </ScrollView>
@@ -526,10 +527,11 @@ export default function SettingsScreen() {
           onRequestClose={() => setThemeSheetVisible(false)}
         >
           <View style={styles.modalBackdrop}>
-            <View style={[styles.crashLogsSheet, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
+            <View style={[styles.crashLogsSheet, { backgroundColor: glassSurface, borderColor: colors.border }]}>
+              <View style={[styles.sheetHandle, { backgroundColor: colors.textTertiary }]} />
               <View style={styles.crashLogsHeader}>
                 <Text style={[styles.crashLogsTitle, { color: colors.text }]}>Theme Colors</Text>
-                <TouchableOpacity onPress={() => setThemeSheetVisible(false)} style={styles.crashLogsCloseBtn}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close theme settings" onPress={() => setThemeSheetVisible(false)} style={styles.crashLogsCloseBtn}>
                   <Feather name="x" size={20} color={colors.text} />
                 </TouchableOpacity>
               </View>
@@ -610,10 +612,11 @@ export default function SettingsScreen() {
           onRequestClose={() => setCrashLogsVisible(false)}
         >
           <View style={styles.modalBackdrop}>
-            <View style={[styles.crashLogsSheet, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
+            <View style={[styles.crashLogsSheet, { backgroundColor: glassSurface, borderColor: colors.border }]}>
+              <View style={[styles.sheetHandle, { backgroundColor: colors.textTertiary }]} />
               <View style={styles.crashLogsHeader}>
                 <Text style={[styles.crashLogsTitle, { color: colors.text }]}>App Crash Logs</Text>
-                <TouchableOpacity onPress={() => setCrashLogsVisible(false)} style={styles.crashLogsCloseBtn}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close crash logs" onPress={() => setCrashLogsVisible(false)} style={styles.crashLogsCloseBtn}>
                   <Feather name="x" size={20} color={colors.text} />
                 </TouchableOpacity>
               </View>
@@ -672,7 +675,7 @@ const styles = StyleSheet.create({
     paddingLeft: 4,
   },
   group: {
-    borderRadius: 20,
+    borderRadius: 24,
     overflow: "hidden",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.05)",
@@ -722,12 +725,19 @@ const styles = StyleSheet.create({
   },
   crashLogsSheet: {
     maxHeight: "82%",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
     borderWidth: 1,
     paddingHorizontal: 16,
     paddingTop: 16,
     paddingBottom: 24,
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    marginBottom: 12,
   },
   crashLogsHeader: {
     flexDirection: "row",

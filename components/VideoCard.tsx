@@ -34,17 +34,14 @@ function VideoCardComponent({
   hideFavorite = false,
   trailing,
 }: Props) {
-  const { colors } = useAppTheme();
+  const { colors, glass } = useAppTheme();
+  const glassSurface = glass.card;
   const navigation = useNavigation<any>();
   const { toggleFavorite, removeVideo, setCurrentVideo, addVideo } = usePlayer();
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const isAudio = video.mediaType === "audio";
   const mediaLabel = isAudio ? "SONG" : "MV";
   const mediaIconName = isAudio ? "music" : "film";
-  const qualityLabel =
-    video.title.toLowerCase().includes("4k") || video.size > 250 * 1024 * 1024
-      ? "4K"
-      : "HD";
   const tagLabel = video.title.toLowerCase().includes("lyric")
     ? "LYRIC"
     : video.title.toLowerCase().includes("film") || video.title.toLowerCase().includes("movie")
@@ -174,8 +171,8 @@ function VideoCardComponent({
   const durationSeconds =
     video.duration > 10000 ? video.duration / 1000 : video.duration;
   const progress =
-    durationSeconds > 0 && video.lastPosition
-      ? Math.min(video.lastPosition / durationSeconds, 1)
+    Number.isFinite(durationSeconds) && durationSeconds > 0 && Number.isFinite(video.lastPosition) && video.lastPosition
+      ? Math.max(0, Math.min(video.lastPosition / durationSeconds, 1))
       : 0;
 
   const playbackLabel =
@@ -252,7 +249,7 @@ function VideoCardComponent({
         style={({ pressed }) => [
           styles.compactCard,
           {
-            backgroundColor: selected ? `${colors.primary}12` : colors.card,
+            backgroundColor: selected ? `${colors.primary}12` : glassSurface,
             borderColor: selected ? colors.primary : colors.border,
             opacity: pressed ? 0.85 : 1,
           },
@@ -343,7 +340,7 @@ function VideoCardComponent({
       style={({ pressed }) => [
         styles.card,
         {
-          backgroundColor: selected ? `${colors.primary}12` : colors.card,
+          backgroundColor: selected ? `${colors.primary}12` : glassSurface,
           borderColor: selected ? colors.primary : colors.border,
           opacity: pressed ? 0.9 : 1,
         },
@@ -394,7 +391,7 @@ function VideoCardComponent({
             </Text>
             <View style={styles.metaRow}>
               <Text style={[styles.meta, { color: colors.textSecondary }]}>
-                {qualityLabel}
+                {isAudio ? 'Audio' : 'Video'}
               </Text>
               <View style={[styles.typeBadge, { backgroundColor: isNew ? `${colors.accent}24` : `${colors.primary}24` }]}>
                 <Text style={[styles.typeBadgeText, { color: isNew ? colors.accent : colors.primary }]}>
@@ -464,9 +461,9 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   thumbnail: {
-    width: 80,
+    width: 104,
     height: 64,
-    borderRadius: 14,
+    borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
     position: "relative",
@@ -509,7 +506,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   title: {
-    fontSize: 12,
+    fontSize: 14,
     fontFamily: "Inter_600SemiBold",
     lineHeight: 16,
     marginBottom: 4,
@@ -521,7 +518,7 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   meta: {
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: "Inter_400Regular",
   },
   typeBadge: {
@@ -595,7 +592,7 @@ const styles = StyleSheet.create({
   compactCard: {
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 16,
+    borderRadius: 20,
     paddingHorizontal: 10,
     paddingVertical: 8,
     marginBottom: 6,
@@ -603,9 +600,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   compactThumb: {
-    width: 62,
-    height: 54,
-    borderRadius: 12,
+    width: 80,
+    height: 50,
+    borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
@@ -634,13 +631,13 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   compactTitle: {
-    fontSize: 11,
+    fontSize: 13,
     fontFamily: "Inter_600SemiBold",
     marginBottom: 3,
     lineHeight: 15,
   },
   compactMeta: {
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: "Inter_400Regular",
   },
   compactFolderRow: {

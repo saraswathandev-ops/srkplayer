@@ -28,7 +28,7 @@ import { getRecommendations, SuggestionCategory } from "@/services/recommendatio
 const L = log('HomeScreen');
 
 export default function HomeScreen() {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { topPad, bottomPad } = useScreenSpacing();
   const {
     stats,
@@ -117,10 +117,10 @@ export default function HomeScreen() {
           <View style={styles.header}>
             <View>
               <Text style={[styles.greeting, { color: colors.textSecondary }]}>
-                SKR Player
+                SRK Player
               </Text>
               <Text style={[styles.headline, { color: colors.text }]}>
-                Your Media Hub
+                Your media
               </Text>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
@@ -171,36 +171,33 @@ export default function HomeScreen() {
             style={[
               styles.heroCard,
               {
-                backgroundColor: colors.card,
+                backgroundColor: isDark ? 'rgba(20, 24, 34, 0.88)' : 'rgba(255, 255, 255, 0.90)',
                 borderColor: colors.border,
               },
             ]}
           >
             <Text style={[styles.heroEyebrow, { color: colors.primary }]}>Dashboard</Text>
             <Text style={[styles.heroTitle, { color: colors.text }]}>
-              One view for your full offline media library.
+              Your library at a glance.
             </Text>
             <Text style={[styles.heroSubtitle, { color: colors.textSecondary }]}>
-              Track audio, video, favorites, watched items, playlists, and folders without
-              digging through separate pages.
+              All your offline media, in one place.
             </Text>
             <View style={styles.statsGrid}>
-              <View style={[styles.statCard, { backgroundColor: colors.backgroundTertiary }]}>
-                <Text style={[styles.statNum, { color: colors.primary }]}>{totalCount}</Text>
-                <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Media</Text>
-              </View>
-              <View style={[styles.statCard, { backgroundColor: colors.backgroundTertiary }]}>
-                <Text style={[styles.statNum, { color: colors.primary }]}>{favoritesCount}</Text>
-                <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Favorites</Text>
-              </View>
-              <View style={[styles.statCard, { backgroundColor: colors.backgroundTertiary }]}>
-                <Text style={[styles.statNum, { color: colors.primary }]}>{watchedCount}</Text>
-                <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Watched</Text>
-              </View>
-              <View style={[styles.statCard, { backgroundColor: colors.backgroundTertiary }]}>
-                <Text style={[styles.statNum, { color: colors.primary }]}>{playlistCount}</Text>
-                <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Playlists</Text>
-              </View>
+              {[
+                { label: "Media", value: totalCount, icon: "film" },
+                { label: "Favorites", value: favoritesCount, icon: "heart" },
+                { label: "Watched", value: watchedCount, icon: "check-circle" },
+                { label: "Playlists", value: playlistCount, icon: "list" },
+              ].map((item) => (
+                <View key={item.label} style={[styles.statCard, { backgroundColor: colors.backgroundTertiary, borderColor: colors.border }]}>
+                  <View style={[styles.statIcon, { backgroundColor: `${colors.primary}20` }]}>
+                    <Feather name={item.icon} size={18} color={colors.primary} />
+                  </View>
+                  <Text style={[styles.statNum, { color: colors.text }]}>{item.value}</Text>
+                  <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{item.label}</Text>
+                </View>
+              ))}
             </View>
             <View style={[styles.statsRow, { backgroundColor: colors.backgroundSecondary }]}>
               <View style={styles.statBox}>
@@ -351,7 +348,7 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   headline: {
-    fontSize: 22,
+    fontSize: 28,
     fontFamily: "Inter_700Bold",
   },
   addBtn: {
@@ -363,7 +360,8 @@ const styles = StyleSheet.create({
   },
   statsGrid: {
     flexDirection: "row",
-    gap: 8,
+    flexWrap: "wrap",
+    gap: 10,
   },
   statsRow: {
     flexDirection: "row",
@@ -372,23 +370,33 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   statCard: {
-    flex: 1,
+    flexBasis: "46%",
+    flexGrow: 1,
     minWidth: 0,
+    alignItems: "flex-start",
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 14,
+    gap: 4,
+  },
+  statIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
     alignItems: "center",
-    borderRadius: 16,
-    paddingHorizontal: 6,
-    paddingVertical: 12,
+    justifyContent: "center",
+    marginBottom: 4,
   },
   statBox: {
     flex: 1,
     alignItems: "center",
   },
   statNum: {
-    fontSize: 16,
+    fontSize: 22,
     fontFamily: "Inter_700Bold",
   },
   statLabel: {
-    fontSize: 9,
+    fontSize: 12,
     fontFamily: "Inter_400Regular",
     marginTop: 3,
     textAlign: "center",

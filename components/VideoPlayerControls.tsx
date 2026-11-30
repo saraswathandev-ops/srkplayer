@@ -21,7 +21,7 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
 const LOCK_HOLD_UNLOCK_MS = 1000;
 const TIMELINE_SEEK_STEP_SECONDS = 10;
-const YT_RED = "#FF3B30";
+const PLAYER_ACCENT = "#B5A3FF";
 
 const PLAYER_UI = { spacing: { sm: 8, md: 12, lg: 16 }, controls: { touch: 48, utility: 44, play: 56, skip: 44 }, timeline: { track: 4, thumb: 14, touch: 44 } };
 const TRANSPORT_GAP = 2;
@@ -882,7 +882,7 @@ const styles = StyleSheet.create({
     paddingTop: PLAYER_UI.spacing.sm,
     paddingBottom: PLAYER_UI.spacing.lg,
     borderRadius: 24,
-    backgroundColor: "rgba(18,18,20,0.96)",
+    backgroundColor: "rgba(20,24,34,0.96)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.12)",
   },
@@ -928,7 +928,7 @@ const styles = StyleSheet.create({
     borderRadius: 23,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: "rgba(20,24,34,0.78)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.18)",
   },
@@ -975,9 +975,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: PLAYER_UI.controls.play / 2,
-    backgroundColor: "rgba(255,255,255,0.18)",
-    borderWidth: 2,
-    borderColor: "rgba(255,255,255,0.35)",
+    backgroundColor: "rgba(95,76,156,0.82)",
+    borderWidth: 1,
+    borderColor: "rgba(220,210,255,0.65)",
   },
   centerPlayBtnPressed: {
     backgroundColor: "rgba(255,255,255,0.26)",
@@ -1010,7 +1010,7 @@ const styles = StyleSheet.create({
   lockHoldFill: {
     height: "100%",
     borderRadius: 999,
-    backgroundColor: YT_RED,
+    backgroundColor: PLAYER_ACCENT,
   },
 
   // Bottom controls
@@ -1024,8 +1024,8 @@ const styles = StyleSheet.create({
     position: "absolute",
     bottom: "100%",
     alignSelf: "center",
-    backgroundColor: "rgba(0,0,0,0.82)",
-    borderRadius: 8,
+    backgroundColor: "rgba(20,24,34,0.94)",
+    borderRadius: 12,
     paddingHorizontal: 8,
     paddingVertical: 4,
     marginBottom: 4,
@@ -1054,7 +1054,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     height: "100%",
-    backgroundColor: YT_RED,
+    backgroundColor: PLAYER_ACCENT,
     borderRadius: 999,
   },
   progressThumb: {
@@ -1163,8 +1163,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.15)",
   },
   aspectBtnActive: {
-    backgroundColor: "rgba(255,59,48,0.22)",
-    borderColor: YT_RED,
+    backgroundColor: "rgba(181,163,255,0.22)",
+    borderColor: PLAYER_ACCENT,
   },
   aspectBtnPressed: {
     opacity: 0.75,
@@ -1175,7 +1175,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
-  aspectBtnTextActive: { color: "#FF6B6B" },
+  aspectBtnTextActive: { color: PLAYER_ACCENT },
 
   // Lock button at bottom left
   lockBottomBtn: {
@@ -1185,7 +1185,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: "rgba(20,24,34,0.78)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.18)",
     marginRight: 8,
@@ -1209,7 +1209,7 @@ const styles = StyleSheet.create({
   lockHoldFillInline: {
     height: "100%" as any,
     borderRadius: 999,
-    backgroundColor: YT_RED,
+    backgroundColor: PLAYER_ACCENT,
   },
 
 });

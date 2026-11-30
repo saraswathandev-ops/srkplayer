@@ -1,6 +1,6 @@
 import Feather from "react-native-vector-icons/Feather";
 import React, { useMemo } from "react";
-import { Platform } from "react-native";
+import { Platform, View, StyleSheet } from "react-native";
 import { NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
@@ -27,7 +27,7 @@ const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 
 function TabsRoot() {
-  const { colors } = useAppTheme();
+  const { colors, glass, isDark } = useAppTheme();
   const { settings } = usePlayer();
 
   const tabBarShowLabel =
@@ -58,21 +58,33 @@ function TabsRoot() {
           fontSize: 11,
           marginBottom: 3,
         },
-        tabBarIcon: ({ color, size, focused }) => (
-          <Feather
-            name={icons[route.name] ?? "circle"}
-            size={focused ? 22 : 21}
-            color={color}
-          />
+        tabBarIcon: ({ color, focused }) => (
+          <View style={{
+            width: 48,
+            height: 30,
+            borderRadius: 15,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: focused ? `${colors.primary}24` : "transparent",
+          }}>
+            <Feather
+              name={icons[route.name] ?? "circle"}
+              size={21}
+              color={color}
+            />
+          </View>
         ),
         tabBarStyle: {
           height: Platform.OS === "android" ? 68 : 82,
           paddingTop: 7,
           paddingBottom: Platform.OS === "android" ? 8 : 22,
-          backgroundColor: colors.card,
-          borderTopColor: colors.border,
-          borderTopWidth: 1,
-          elevation: 10,
+          backgroundColor: glass.dock,
+          borderColor: colors.border,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopLeftRadius: 24,
+          borderTopRightRadius: 24,
+          elevation: 6,
         },
       })}
     >

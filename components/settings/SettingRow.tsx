@@ -24,6 +24,8 @@ export function SettingRow({
 
   return (
     <Pressable
+      accessible={!!onPress}
+      accessibilityRole={onPress ? "button" : undefined}
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
@@ -56,6 +58,7 @@ export function SettingRow({
 
 const styles = StyleSheet.create({
   row: {
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 20,
@@ -71,6 +74,7 @@ const styles = StyleSheet.create({
   },
   labelWrap: {
     flex: 1,
+    minWidth: 0,
   },
   label: {
     fontSize: 19,
