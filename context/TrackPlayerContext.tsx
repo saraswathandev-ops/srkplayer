@@ -112,9 +112,19 @@ export function TrackPlayerProvider({ children }: { children: React.ReactNode })
     const { incrementPlayCount, updateLastPosition } = usePlayer();
     const activeTrack = useActiveTrack();
     const { state } = usePlaybackState();
-    // Poll at 500ms when actively playing/buffering; slow to 5s when paused to save battery.
+    const [appState, setAppState] = useState(AppState.currentState);
+    useEffect(() => {
+        const subscription = AppState.addEventListener('change', setAppState);
+        setAppState(AppState.currentState);
+        return () => subscription.remove();
+    }, []);
+
+    // Keep foreground controls responsive while reducing background bridge polling.
     const isActiveState = state === State.Playing || state === State.Buffering || state === State.Loading;
-    const { position, duration } = useProgress(isActiveState ? 500 : 5000);
+    const progressInterval = appState === 'active'
+        ? (isActiveState ? 500 : 5000)
+        : (isActiveState ? 2000 : 10000);
+    const { position, duration } = useProgress(progressInterval);
     const [repeatMode, setRepeatModeState] = useState<RepeatMode>(RepeatMode.Off);
     const [shuffleEnabled, setShuffleEnabled] = useState(false);
     const [volume, setVolumeState] = useState(1);
