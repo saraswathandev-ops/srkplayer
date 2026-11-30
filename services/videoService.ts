@@ -56,10 +56,15 @@ const _cacheByUri = new Map<string, VideoItem>();
 const CACHE_LIMIT = 500;
 
 function _cacheSet(video: VideoItem) {
+  // Remove stale mappings and refresh insertion order on updates.
+  _cacheEvict(video.id);
+  const previousOwner = _cacheByUri.get(video.uri);
+  if (previousOwner && previousOwner.id !== video.id) {
+    _cacheEvict(previousOwner.id);
+  }
   if (_cacheById.size >= CACHE_LIMIT) {
-    // Evict oldest entry (Map maintains insertion order)
     const firstId = _cacheById.keys().next().value;
-    if (firstId) _cacheEvict(firstId);
+    if (firstId !== undefined) _cacheEvict(firstId);
   }
   _cacheById.set(video.id, video);
   _cacheByUri.set(video.uri, video);
@@ -67,7 +72,9 @@ function _cacheSet(video: VideoItem) {
 
 function _cacheEvict(id: string) {
   const cached = _cacheById.get(id);
-  if (cached) _cacheByUri.delete(cached.uri);
+  if (cached && _cacheByUri.get(cached.uri)?.id === id) {
+    _cacheByUri.delete(cached.uri);
+  }
   _cacheById.delete(id);
 }
 
