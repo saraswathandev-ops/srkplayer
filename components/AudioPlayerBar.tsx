@@ -127,6 +127,9 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
             <TouchableOpacity
                 style={styles.infoRow}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`Open player: ${title}`}
+                disabled={!isVisible}
                 onPress={handlePress}
             >
                 <View style={[styles.artworkWrap, { backgroundColor: `${colors.primary}20` }]}>
@@ -159,7 +162,7 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
                     style={[
                         styles.progressFill,
                         {
-                            width: `${duration > 0 ? Math.min(100, Math.max(0, (position / duration) * 100)) : 0}%`,
+                            width: `${Number.isFinite(position) && Number.isFinite(duration) && duration > 0 ? Math.min(100, Math.max(0, (position / duration) * 100)) : 0}%`,
                             backgroundColor: colors.primary,
                         },
                     ]}
@@ -168,6 +171,9 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
 
             <View style={styles.controls}>
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous track"
+                    disabled={!isVisible}
                     onPress={() => void skipToPrev()}
                     style={({ pressed }) => [
                         styles.controlBtn,
@@ -179,6 +185,9 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
                 </Pressable>
 
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={isPlaying ? "Pause" : "Play"}
+                    disabled={!isVisible}
                     onPress={() => void playPause()}
                     style={({ pressed }) => [
                         styles.playBtn,
@@ -190,6 +199,9 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
                 </Pressable>
 
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Next track"
+                    disabled={!isVisible}
                     onPress={() => void skipToNext()}
                     style={({ pressed }) => [
                         styles.controlBtn,
@@ -201,6 +213,9 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
                 </Pressable>
 
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Close miniplayer and stop playback"
+                    disabled={!isVisible}
                     onPress={() => void stopPlayer()}
                     style={({ pressed }) => [
                         styles.closeBtn,
