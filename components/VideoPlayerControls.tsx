@@ -62,6 +62,8 @@ type Props = {
   onToggleLoop: () => void;
   abStart?: number;
   abEnd?: number;
+  onOpenChapters?: () => void;
+  chapterLabel?: string;
   onMarkAbStart?: () => void;
   onMarkAbEnd?: () => void;
   onClearAb?: () => void;
@@ -124,6 +126,7 @@ export function VideoPlayerControls({
   onToggleMute,
   onToggleLoop,
   abStart, abEnd, onMarkAbStart, onMarkAbEnd, onClearAb,
+  onOpenChapters, chapterLabel,
   onToggleContentFit,
   onToggleUtilityRail,
   onToggleQuickActions,
@@ -333,6 +336,9 @@ export function VideoPlayerControls({
       onPress: () => triggerAction(onToggleLoop),
       active: loopMode !== "none",
     });
+    if (onOpenChapters) add("Playback", {
+      key: "chapters", title: "Chapters", value: chapterLabel || "Jump to chapter", onPress: () => triggerAction(onOpenChapters),
+    });
     if (onMarkAbStart) {
       add("Playback", {
         key: "ab-a", title: "A–B repeat · Set A", value: abStart === undefined ? "Choose start at current position" : formatDuration(abStart),
@@ -480,7 +486,7 @@ export function VideoPlayerControls({
     });
     return Object.values(sections).flat();
   }, [
-    abStart, abEnd, onMarkAbStart, onMarkAbEnd, onClearAb,
+    abStart, abEnd, onMarkAbStart, onMarkAbEnd, onClearAb, onOpenChapters, chapterLabel,
     audioTrackLabel, backgroundPlay, decoderMode, forcedAspectRatio, isAudioMode, isMuted, loopIcon,
     loopLabel, loopMode, nightMode, orientationLabel, sleepTimerRemaining, speed, trimLabel, volumeBoost,
     zoomLabel, onConvertAudioAction, onCycleAudioTrack, onCycleDecoderMode, onCycleOrientation,

@@ -7,7 +7,7 @@ import DocumentPicker from "react-native-document-picker";
 import { CameraRoll } from "@react-native-camera-roll/camera-roll";
 import { createThumbnail } from "react-native-create-thumbnail";
 import { SelectedTrackType, ViewType } from "react-native-video";
-import VideoSurface, { isVlcVideoAvailable, type SubtitleTrack, type VideoSurfaceRef } from "@/components/player/VideoSurface";
+import VideoSurface, { isVlcVideoAvailable, type SubtitleTrack, type VideoChapter, type VideoSurfaceRef } from "@/components/player/VideoSurface";
 import LinearGradient from "react-native-linear-gradient";
 import ReAnimated, {
   useSharedValue,
@@ -556,6 +556,7 @@ export default function PlayerScreen() {
   const [forcedAspectRatio, setForcedAspectRatio] = useState<string | null>(null);
   const [videoNaturalSize, setVideoNaturalSize] = useState<VideoNaturalSize | null>(null);
   const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
+  const [chapterMetadata, setChapterMetadata] = useState<{ session: string; chapters: VideoChapter[] } | null>(null);
   const [subtitleSelection, setSubtitleSelection] = useState<{ uri: string; track?: number }>();
   const [externalSubtitle, setExternalSubtitle] = useState<{ uri: string; file: string; name: string }>();
   const [subtitleDelay, setSubtitleDelay] = useState<{ key: string; milliseconds: number } | null>(null);
@@ -563,7 +564,7 @@ export default function PlayerScreen() {
   const [audioDelay, setAudioDelay] = useState<{ key: string; milliseconds: number } | null>(null);
   const [audioDelayRejected, setAudioDelayRejected] = useState(false);
   const [subtitleSheetVisible, setSubtitleSheetVisible] = useState(false);
-  const [trackSheet, setTrackSheet] = useState<{ kind: "decoder" | "audio"; session: string } | null>(null);
+  const [trackSheet, setTrackSheet] = useState<{ kind: "decoder" | "audio" | "chapters"; session: string } | null>(null);
   const [decoderMode, setDecoderMode] = useState<DecoderMode>("hwPlus");
   const [volumeBoost, setVolumeBoost] = useState(1);
   const [audioTracks, setAudioTracks] = useState<PlayerAudioTrack[]>([]);
@@ -855,6 +856,9 @@ export default function PlayerScreen() {
   const activeTrackSheet = !isLocked && validatedPlaybackUri && trackSheet?.session === trackSheetSession
     ? trackSheet.kind
     : null;
+  const chapters = useLibVlc && !isAudioMode && !video?.isClip && chapterMetadata?.session === trackSheetSession
+    ? chapterMetadata.chapters : [];
+  const currentChapter = chapters.reduce<VideoChapter | undefined>((selected, chapter) => chapter.startMs / 1000 <= position && (!selected || chapter.startMs > selected.startMs) ? chapter : selected, undefined);
   // Recovery can force software decoding even when hardware is still the user's preference.
   const softwareFallbackActive = useLibVlc && effectiveSoftwareDecoding && decoderMode !== "sw";
   const actualDecoderLabel = useLibVlc
@@ -987,6 +991,7 @@ export default function PlayerScreen() {
     setZoomScale(MIN_PINCH_SCALE);
     setVideoNaturalSize(null);
     setSubtitleTracks([]);
+    setChapterMetadata(null);
     setSubtitleSheetVisible(false);
     setSubtitleDelay(null);
     setSubtitleDelayRejected(false);
@@ -2353,7 +2358,7 @@ export default function PlayerScreen() {
     );
   }, [isMuted, player, showHud, updateSettings, videoId, volume, volumeBoost]);
 
-  const openTrackSheet = useCallback((kind: "decoder" | "audio") => {
+  const openTrackSheet = useCallback((kind: "decoder" | "audio" | "chapters") => {
     if (isLocked || !validatedPlaybackUri || !isCurrentPlaybackSession()) return;
     setQuickActionsExpanded(false);
     setTrackSheet({ kind, session: trackSheetSession });
@@ -3228,6 +3233,11 @@ const displayedPosition = seekPreviewPosition ?? position;
               subtitleFile={externalSubtitle?.uri === validatedPlaybackUri ? externalSubtitle?.file : undefined}
               onSubtitleError={() => { if (isCurrentPlaybackSession()) Alert.alert("Could not load subtitles", "Try an SRT or another supported subtitle file."); }}
               onSubtitleTracks={(tracks) => { if (isCurrentPlaybackSession()) setSubtitleTracks(tracks); }}
+              onChapters={(items) => {
+                if (!isCurrentPlaybackSession()) return;
+                const valid = items.filter(item => Number.isFinite(item.startMs) && item.startMs >= 0).sort((a, b) => a.startMs - b.startMs);
+                setChapterMetadata({ session: trackSheetSession, chapters: valid });
+              }}
               ref={videoRef}
               source={videoSource}
               style={[
@@ -4070,6 +4080,26 @@ const displayedPosition = seekPreviewPosition ?? position;
         />
       ) : null}
 
+      {activeTrackSheet === "chapters" && useLibVlc ? (
+        <PlayerControlSheet
+          visible
+          title="Chapters"
+          onClose={() => setTrackSheet(null)}
+          actions={chapters.length ? chapters.map(chapter => ({
+            key: String(chapter.index),
+            title: chapter.title || `Chapter ${chapter.index + 1}`,
+            value: formatDuration(chapter.startMs / 1000),
+            active: currentChapter?.index === chapter.index,
+            onPress: () => {
+              if (!isCurrentPlaybackSession() || isLocked || !player || duration <= 0 || chapter.startMs / 1000 >= duration) return;
+              updateAbRepeat(null);
+              handleSeek(chapter.startMs / 1000);
+              setTrackSheet(null);
+            },
+          })) : [{ key: "empty", title: "No chapters available", disabled: true, onPress: () => undefined }]}
+        />
+      ) : null}
+
       <VideoPlayerControls
         mediaType={mediaType}
         isPlaying={isPlaying}
@@ -4100,6 +4130,8 @@ const displayedPosition = seekPreviewPosition ?? position;
         onToggleLoop={handleToggleLoop}
         abStart={currentAb?.a}
         abEnd={currentAb?.b ?? undefined}
+        onOpenChapters={chapters.length ? () => openTrackSheet("chapters") : undefined}
+        chapterLabel={currentChapter ? currentChapter.title || `Chapter ${currentChapter.index + 1}` : undefined}
         onMarkAbStart={abSupported ? () => markAbPoint("a") : undefined}
         onMarkAbEnd={abSupported && currentAb ? () => markAbPoint("b") : undefined}
         onClearAb={currentAb ? () => updateAbRepeat(null) : undefined}
