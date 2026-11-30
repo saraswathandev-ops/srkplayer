@@ -35,7 +35,6 @@ import {
   getMostPlayedVideosPaged,
   getRecentVideosPaged,
   getVideoById,
-  getVideoCount,
   clearAllVideos as clearStoredVideos,
   deleteVideo as deleteStoredVideo,
   deleteVideos as deleteStoredVideos,
@@ -105,10 +104,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const settingsRef = useRef<PlayerSettings>(DEFAULT_PLAYER_SETTINGS);
 
   const reloadVideos = useCallback(async () => {
-    const [storedVideos, storedStats, count] = await Promise.all([
+    const [storedVideos, storedStats] = await Promise.all([
       getVideos(50, 0),
       getLibraryStats(),
-      getVideoCount(),
     ]);
     
     setVideos((prev) => {
@@ -128,7 +126,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
 
     setStats(storedStats);
-    setVideoCount(count);
+    setVideoCount(storedStats.totalCount);
 
     setCurrentVideo((prev) => {
       if (!prev) return prev;
@@ -172,20 +170,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       await syncFoldersFromVideos();
       L.sync('folders synced');
 
-      const [storedVideos, storedPlaylists, storedSettings, storedStats, count] = await Promise.all([
+      const [storedVideos, storedPlaylists, storedSettings, storedStats] = await Promise.all([
         getVideos(50, 0),
         getPlaylists(),
         loadSettings(),
         getLibraryStats(),
-        getVideoCount(),
       ]);
 
-      L.db('loadData done', { videos: storedVideos.length, playlists: storedPlaylists.length, total: count });
+      L.db('loadData done', { videos: storedVideos.length, playlists: storedPlaylists.length, total: storedStats.totalCount });
       setVideos(storedVideos);
       setPlaylists(storedPlaylists);
       setSettings(storedSettings);
       setStats(storedStats);
-      setVideoCount(count);
+      setVideoCount(storedStats.totalCount);
       settingsRef.current = storedSettings;
     } catch (error) {
       L.error('loadData failed', error);
