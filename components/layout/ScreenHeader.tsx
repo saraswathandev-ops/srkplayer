@@ -17,11 +17,8 @@ export function ScreenHeader({
   right,
   bottomSpacing = 8,
 }: Props) {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { apply } = useFontScale();
-  const accentStart = Math.max(1, Math.floor(title.length * 0.58));
-  const lead = title.slice(0, accentStart);
-  const tail = title.slice(accentStart);
 
   return (
     <View
@@ -30,14 +27,15 @@ export function ScreenHeader({
         {
           paddingTop: topPad + 8,
           paddingBottom: bottomSpacing,
-          backgroundColor: colors.background,
+          backgroundColor: isDark ? 'rgba(20, 24, 34, 0.76)' : 'rgba(255, 255, 255, 0.78)',
+          borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(20, 24, 34, 0.09)',
         },
       ]}
     >
-      <Text style={[styles.title, { fontSize: apply(28), lineHeight: apply(32) }]}>
-        <Text style={[styles.titleLead, { color: colors.text }]}>{lead}</Text>
-        <Text style={[styles.titleTail, { color: colors.primary }]}>{tail}</Text>
-      </Text>
+      <View style={styles.titleGroup}>
+        <View style={[styles.accent, { backgroundColor: colors.primary }]} />
+        <Text accessibilityRole="header" style={[styles.title, { color: colors.text, fontSize: apply(28), lineHeight: apply(34) }]}>{title}</Text>
+      </View>
       {right ? <View style={styles.right}>{right}</View> : null}
     </View>
   );
@@ -48,19 +46,27 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
+    paddingHorizontal: 18,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 10,
+  },
+  titleGroup: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  accent: {
+    width: 4,
+    height: 24,
+    borderRadius: 2,
   },
   title: {
     flex: 1,
     fontSize: 28,
     lineHeight: 32,
     letterSpacing: -0.8,
-  },
-  titleLead: {
-    fontFamily: "Inter_700Bold",
-  },
-  titleTail: {
     fontFamily: "Inter_700Bold",
   },
   right: {
