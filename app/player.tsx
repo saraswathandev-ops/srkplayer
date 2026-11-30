@@ -539,7 +539,7 @@ export default function PlayerScreen() {
   const [activeGestureMode, setActiveGestureMode] = useState<GestureMode | null>(null);
   const gestureBarHideRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
-  const [forcedAspectRatio, setForcedAspectRatio] = useState<string | null>("21:9");
+  const [forcedAspectRatio, setForcedAspectRatio] = useState<string | null>(null);
   const [videoNaturalSize, setVideoNaturalSize] = useState<VideoNaturalSize | null>(null);
   const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
   const [subtitleSelection, setSubtitleSelection] = useState<{ uri: string; track?: number }>();
@@ -3162,7 +3162,7 @@ const displayedPosition = seekPreviewPosition ?? position;
               playWhenInactive={settings.backgroundPlay}
               ignoreSilentSwitch="ignore"
               repeat={player?.loop ?? false}
-              rate={player?.playbackRate ?? 1}
+              rate={speed}
               volume={player?.volume ?? 1}
               muted={player?.muted ?? false}
               viewType={decoderViewType}
