@@ -59,6 +59,7 @@ async function ensureThumbnailDirectory(): Promise<void> {
   thumbnailDirectoryPromise = FileSystem.makeDirectoryAsync(THUMBNAIL_DIR, {
     intermediates: true,
   }).catch((err) => {
+    thumbnailDirectoryPromise = null;
     console.warn("[videoThumbnails] Failed to create thumbnail dir:", err);
   });
 
@@ -99,7 +100,7 @@ async function persistThumbnailToCache(
     await ensureThumbnailDirectory();
 
     const existing = await getExistingThumbnail(targetUri);
-    if (!existing || existing !== sourceUri) {
+    if (!existing && targetUri !== sourceUri) {
       await FileSystem.copyAsync({ from: sourceUri, to: targetUri }).catch((err) => {
         console.warn("[videoThumbnails] copyAsync failed:", err);
       });
@@ -162,7 +163,7 @@ export async function createVideoThumbnailBundle(
 
     // Verify the file exists before passing to native module
     const fileInfo = await FileSystem.getInfoAsync(uri);
-    if (!fileInfo.exists) {
+    if (!fileInfo.exists || fileInfo.isDirectory) {
       console.log("[videoThumbnails] File does not exist, skipping:", uri);
       return {};
     }
@@ -177,7 +178,7 @@ export async function createVideoThumbnailBundle(
     const timestamps = durationMs > 0
       ? [Math.min(1000, Math.max(0, durationMs - 100)), ...THUMBNAIL_FALLBACK_TIMESTAMPS_MS]
           .filter((value, index, values) => value >= 0 && value < durationMs && values.indexOf(value) === index)
-      : [0];
+      : THUMBNAIL_FALLBACK_TIMESTAMPS_MS;
 
     for (const timeStamp of timestamps) {
       try {
