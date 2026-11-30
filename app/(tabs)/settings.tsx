@@ -369,7 +369,7 @@ export default function SettingsScreen() {
               label="Background Art"
               right={
                 <Switch
-                  value={settings.backgroundArtwork}
+                  accessibilityLabel="Background artwork" value={settings.backgroundArtwork}
                   onValueChange={() => toggle("backgroundArtwork")}
                   trackColor={{ true: colors.primary }}
                   thumbColor="#fff"
@@ -452,20 +452,20 @@ export default function SettingsScreen() {
             <SettingRow
               icon={<Feather name="volume-2" size={16} color={colors.accent} />}
               label="Swipe Volume Enabled"
-              right={<Switch value={settings.swipeVolume} onValueChange={() => toggle("swipeVolume")} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
+              right={<Switch accessibilityLabel="Swipe volume control" value={settings.swipeVolume} onValueChange={() => toggle("swipeVolume")} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
             />
             <View style={[styles.separator, { backgroundColor: colors.border }]} />
             <SettingRow
               icon={<Ionicons name="sunny-outline" size={16} color={colors.accent} />}
               label="Swipe Brightness Enabled"
-              right={<Switch value={settings.swipeBrightness} onValueChange={() => toggle("swipeBrightness")} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
+              right={<Switch accessibilityLabel="Swipe brightness control" value={settings.swipeBrightness} onValueChange={() => toggle("swipeBrightness")} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
             />
             <View style={[styles.separator, { backgroundColor: colors.border }]} />
             <SettingRow
               icon={<Feather name="refresh-cw" size={16} color={colors.accent} />}
               label="Invert Vertical Swipe"
               sublabel="Swipe down to increase instead of up"
-              right={<Switch value={!!settings.invertVerticalSwipe} onValueChange={() => updateSettings({ invertVerticalSwipe: !settings.invertVerticalSwipe })} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
+              right={<Switch accessibilityLabel="Invert vertical swipe" value={!!settings.invertVerticalSwipe} onValueChange={() => updateSettings({ invertVerticalSwipe: !settings.invertVerticalSwipe })} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
             />
           </View>
 
