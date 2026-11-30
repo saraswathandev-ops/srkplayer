@@ -816,7 +816,8 @@ export default function PlayerScreen() {
   const activeAspectRatio = forcedAspectRatio ? parseAspectRatio(forcedAspectRatio) : naturalAspectRatio;
   const selectedAudioTrack = selectedAudioTrackIndex === null
     ? audioTracks.find((track) => track.selected) ?? audioTracks[0] ?? null
-    : audioTracks.find((track) => track.index === selectedAudioTrackIndex) ?? null;
+    : audioTracks.find((track) => track.index === selectedAudioTrackIndex)
+      ?? audioTracks.find((track) => track.selected) ?? audioTracks[0] ?? null;
   const safeSelectedAudioTrackIndex = selectedAudioTrack?.index ?? null;
   const audioTrackLabel = audioTracks.length > 1 ? getAudioTrackLabel(selectedAudioTrack) : "Audio";
   const { useLibVlc, effectiveSoftwareDecoding, recover, forceMedia3 } = usePlaybackRecovery(
@@ -835,11 +836,12 @@ export default function PlayerScreen() {
     if (!validatedPlaybackUri) return;
     try {
       const file = await DocumentPicker.pickSingle({ copyTo: "cachesDirectory" });
+      if (!isCurrentPlaybackSession()) return;
       if (!file.fileCopyUri) throw new Error("Subtitle could not be copied");
       setSubtitleSelection({ uri: validatedPlaybackUri });
       setExternalSubtitle({ uri: validatedPlaybackUri, file: file.fileCopyUri });
     } catch (error) {
-      if (!DocumentPicker.isCancel(error)) {
+      if (isCurrentPlaybackSession() && !DocumentPicker.isCancel(error)) {
         Alert.alert("Could not open subtitles", "Select an accessible subtitle file and try again.");
       }
     }
