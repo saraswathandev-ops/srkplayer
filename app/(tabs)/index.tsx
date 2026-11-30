@@ -17,6 +17,7 @@ import { ScreenBackdrop } from "@/components/layout/ScreenBackdrop";
 import { SectionHeader } from "@/components/SectionHeader";
 import { VideoCard } from "@/components/VideoCard";
 import { usePlayer } from "@/context/PlayerContext";
+import { ui } from "@/constants/ui";
 import { useAppTheme } from "@/hooks/useAppTheme";
 import { useScreenSpacing } from "@/hooks/useScreenSpacing";
 import { useTabSwipeNavigation } from "@/hooks/useTabSwipeNavigation";
@@ -125,6 +126,8 @@ export default function HomeScreen() {
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear indexed library"
                 onPress={() => {
                   Alert.alert(
                     "Wipe Library?",
@@ -151,6 +154,8 @@ export default function HomeScreen() {
                 <Feather name="trash-2" size={20} color={colors.error} />
               </Pressable>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Add media"
                 onPress={importVideos}
                 disabled={isImporting}
                 style={[
@@ -166,6 +171,18 @@ export default function HomeScreen() {
             </View>
           </View>
 
+        {continueWatchingPreview.length > 0 ? (
+          <View style={styles.section}>
+            <SectionHeader title="Continue Watching" />
+            <Text style={[styles.sectionCopy, { color: colors.textSecondary }]}>
+              Resume videos from where you stopped.
+            </Text>
+            {continueWatchingPreview.map((video) => (
+              <VideoCard key={video.id} video={video} compact />
+            ))}
+          </View>
+        ) : null}
+
         {totalCount > 0 ? (
           <View
             style={[
@@ -178,10 +195,10 @@ export default function HomeScreen() {
           >
             <Text style={[styles.heroEyebrow, { color: colors.primary }]}>Dashboard</Text>
             <Text style={[styles.heroTitle, { color: colors.text }]}>
-              Your library at a glance.
+              Your library
             </Text>
             <Text style={[styles.heroSubtitle, { color: colors.textSecondary }]}>
-              All your offline media, in one place.
+              Browse your offline collection.
             </Text>
             <View style={styles.statsGrid}>
               {[
@@ -215,18 +232,6 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {continueWatchingPreview.length > 0 ? (
-          <View style={styles.section}>
-            <SectionHeader title="Continue Watching" />
-            <Text style={[styles.sectionCopy, { color: colors.textSecondary }]}>
-              Resume videos from where you stopped.
-            </Text>
-            {continueWatchingPreview.map((video) => (
-              <VideoCard key={video.id} video={video} compact />
-            ))}
-          </View>
-        ) : null}
-
         {recentPreview.length > 0 ? (
           <View style={styles.section}>
             <SectionHeader title="Recently Played" />
@@ -253,7 +258,7 @@ export default function HomeScreen() {
 
         {allMediaPreview.length > 0 ? (
           <View style={styles.section}>
-            <SectionHeader title="All Media" />
+            <SectionHeader title="Recently added" />
             <Text style={[styles.sectionCopy, { color: colors.textSecondary }]}>
               Latest additions from your offline collection.
             </Text>
@@ -318,10 +323,10 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   heroCard: {
-    borderRadius: 28,
+    borderRadius: ui.radius.xl,
     borderWidth: 1,
-    padding: 22,
-    marginBottom: 26,
+    padding: ui.space.lg,
+    marginBottom: ui.space.xl,
     gap: 12,
   },
   heroEyebrow: {
@@ -348,13 +353,13 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   headline: {
-    fontSize: 28,
+    fontSize: ui.type.title,
     fontFamily: "Inter_700Bold",
   },
   addBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: ui.touch,
+    height: ui.touch,
+    borderRadius: ui.radius.lg,
     alignItems: "center",
     justifyContent: "center",
   },
