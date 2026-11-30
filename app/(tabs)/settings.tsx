@@ -56,8 +56,8 @@ const CUSTOM_THEME_SWATCHES = [
 export default function SettingsScreen() {
   const navigation = useNavigation<any>();
   const isFocused = useIsFocused();
-  const { colors, isDark } = useAppTheme();
-  const glassSurface = isDark ? 'rgba(20,24,34,0.94)' : 'rgba(255,255,255,0.96)';
+  const { colors, glass } = useAppTheme();
+  const glassSurface = glass.elevated;
   const { topPad, bottomPad } = useScreenSpacing();
   const { settings, updateSettings, clearOldHistory, clearMediaLibrary } = usePlayer();
   const swipeNavigation = useTabSwipeNavigation("settings");
