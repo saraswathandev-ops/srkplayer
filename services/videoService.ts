@@ -2,7 +2,7 @@ import { db, initDB } from "@/services/database";
 import { syncFoldersFromVideos } from "@/services/folderService";
 import { createAudioArtworkBundle, createVideoThumbnailBundle, deleteStoredThumbnail } from "@/services/videoThumbnails";
 import { type LibraryStats } from "@/types/libraryStats";
-import { type MediaType, type SortMode, type VideoDeleteMode, type VideoItem, type VideoThumbnailSource } from "@/types/player";
+import { type MediaType, type MediaPageOptions, type SortMode, type VideoDeleteMode, type VideoItem, type VideoThumbnailSource } from "@/types/player";
 import * as FileSystem from "@/utils/FileSystem";
 import { randomUUID } from "@/utils/ids";
 
@@ -302,6 +302,40 @@ export async function getVideosByFolder(folder: string): Promise<VideoItem[]> {
     [folder]
   );
 
+  return rows.map(mapVideoRow);
+}
+
+export async function getFilteredMediaPage(options: MediaPageOptions) {
+  await initDB();
+  const where = ["isDeleted = 0"];
+  const args: (string | number)[] = [];
+  const { filters, mediaType, query, sortMode } = options;
+  if (mediaType) { where.push("mediaType = ?"); args.push(mediaType); }
+  if (query?.trim()) {
+    const pattern = "%" + query.trim().replace(/[!%_]/g, ch => "!" + ch) + "%";
+    where.push("(title LIKE ? ESCAPE '!' OR folder LIKE ? ESCAPE '!' OR artist LIKE ? ESCAPE '!' OR album LIKE ? ESCAPE '!')");
+    args.push(pattern, pattern, pattern, pattern);
+  }
+  if (filters?.format) {
+    const mime = { mp4: "video/mp4", mkv: "video/x-matroska", avi: "video/x-msvideo", webm: "video/webm", mov: "video/quicktime" }[filters.format];
+    where.push("(LOWER(title) LIKE ? OR LOWER(path) LIKE ? OR LOWER(mimeType) = ?)");
+    args.push("%." + filters.format, "%." + filters.format, mime);
+  }
+  // Preserve existing legacy duration normalization used by the player library.
+  const seconds = "(CASE WHEN duration > 10000 THEN duration / 1000.0 ELSE duration END)";
+  if (filters?.duration === "short") where.push(seconds + " > 0 AND " + seconds + " < 300");
+  if (filters?.duration === "medium") where.push(seconds + " >= 300 AND " + seconds + " < 1800");
+  if (filters?.duration === "long") where.push(seconds + " >= 1800");
+  if (filters?.size === "small") where.push("size > 0 AND size < 104857600");
+  if (filters?.size === "medium") where.push("size >= 104857600 AND size < 1073741824");
+  if (filters?.size === "large") where.push("size >= 1073741824");
+  if (filters?.watched === "watched") where.push("COALESCE(playCount, 0) > 0");
+  if (filters?.watched === "unwatched") where.push("COALESCE(playCount, 0) = 0");
+  const order = sortMode === "name" ? "title COLLATE NOCASE ASC, rowid DESC" : sortMode === "size" ? "size DESC, rowid DESC" : "dateAdded DESC, rowid DESC";
+  const rows = await db.getAllAsync<VideoRow>(
+    `SELECT * FROM Videos WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    [...args, options.limit, options.offset]
+  );
   return rows.map(mapVideoRow);
 }
 

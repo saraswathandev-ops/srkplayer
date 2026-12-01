@@ -30,7 +30,7 @@ import { useTabSwipeNavigation } from "@/hooks/useTabSwipeNavigation";
 import { useVideoImport } from "@/hooks/useVideoImport";
 import { getFolderCount, getFolders } from "@/services/folderService";
 import { ensureVideoThumbnail } from "@/services/videoService";
-import { type FolderItem, type VideoItem, type SortMode } from "@/types/player";
+import { type FolderItem, type VideoItem, type SortMode, type LibraryFilters } from "@/types/player";
 import { getThumbnailUri } from "@/utils/thumbnailSource";
 import { log } from "@/utils/logger";
 
@@ -66,6 +66,9 @@ export default function LibraryScreen() {
     const timer = setTimeout(() => setSettledQuery(query.trim()), 250);
     return () => clearTimeout(timer);
   }, [query]);
+  const [filters, setFilters] = useState<LibraryFilters>({});
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const activeFilterCount = Object.values(filters).filter(Boolean).length;
   const [sortMode, setSortMode] = useState<SortMode>("date");
   const [viewMode, setViewMode] = useState<"grid" | "list">("list");
   const [browserMode, setBrowserMode] = useState<BrowserMode>("folders");
@@ -101,7 +104,7 @@ export default function LibraryScreen() {
     setIsLoadingMore(true);
     try {
       const results = await fetchVideosPage({
-        limit: PAGE_SIZE, offset: 0, mediaType: "video", query: settledQuery, sortMode,
+        limit: PAGE_SIZE, offset: 0, mediaType: "video", query: settledQuery, sortMode, filters,
       });
       if (version !== videoRequestVersion.current) return;
       setPagedVideos(results);
@@ -115,7 +118,7 @@ export default function LibraryScreen() {
         setIsLoadingMore(false);
       }
     }
-  }, [fetchVideosPage, settledQuery, sortMode]);
+  }, [fetchVideosPage, settledQuery, sortMode, filters]);
 
   useEffect(() => {
     if (browserMode === "videos") void loadInitialVideos();
@@ -132,7 +135,7 @@ export default function LibraryScreen() {
     setIsLoadingMore(true);
     try {
       const results = await fetchVideosPage({
-        limit: PAGE_SIZE, offset, mediaType: "video", query: settledQuery, sortMode,
+        limit: PAGE_SIZE, offset, mediaType: "video", query: settledQuery, sortMode, filters,
       });
       if (version !== videoRequestVersion.current) return;
       setPagedVideos(prev => {
@@ -153,7 +156,7 @@ export default function LibraryScreen() {
         setIsLoadingMore(false);
       }
     }
-  }, [hasMore, isLoadingMore, browserMode, fetchVideosPage, offset, settledQuery, sortMode]);
+  }, [hasMore, isLoadingMore, browserMode, fetchVideosPage, offset, settledQuery, sortMode, filters]);
 
   const loadInitialFolders = useCallback(async () => {
     const version = ++folderRequestVersion.current;
@@ -219,7 +222,8 @@ export default function LibraryScreen() {
 
   useEffect(() => {
     setShowScrollToTop(false);
-  }, [query, sortMode, browserMode]);
+    setSelectedVideoIds([]);
+  }, [settledQuery, sortMode, browserMode, filters]);
 
   useEffect(() => {
     if (browserMode === "folders") {
@@ -542,7 +546,7 @@ export default function LibraryScreen() {
             <Text style={[styles.countLabel, { color: colors.textSecondary }]}>
               {selectionMode
                 ? `${selectedVideoIds.length} picked`
-                : `${browserMode === "folders" ? folderCount : videoCount} results`}
+                : browserMode === "folders" ? `${folderCount} results` : `${pagedVideos.length}${hasMore ? "+" : ""} loaded`}
             </Text>
           </View>
 
@@ -570,6 +574,37 @@ export default function LibraryScreen() {
                   </Text>
                 </Pressable>
               ))}
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: filtersOpen }} onPress={() => setFiltersOpen(v => !v)}
+                style={[styles.sortChip, { borderColor: colors.border, backgroundColor: activeFilterCount ? colors.primary : colors.card }]}>
+                <Text style={[styles.sortChipText, { color: activeFilterCount ? "#fff" : colors.textSecondary }]}>Filters{activeFilterCount ? ` (${activeFilterCount})` : ""}</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {browserMode === "videos" && filtersOpen ? (
+            <View style={{ gap: 10, paddingVertical: 8 }}>
+              {([
+                ["format", "Format", [["mp4", "MP4"], ["mkv", "MKV"], ["avi", "AVI"], ["webm", "WEBM"], ["mov", "MOV"]]],
+                ["duration", "Duration", [["short", "<5 min"], ["medium", "5–30 min"], ["long", "30+ min"]]],
+                ["size", "Size", [["small", "<100 MiB"], ["medium", "100 MiB–1 GiB"], ["large", "1 GiB+"]]],
+                ["watched", "Playback", [["watched", "Played"], ["unwatched", "Unplayed"]]],
+              ] as const).map(([key, label, choices]) => (
+                <View key={key} style={{ gap: 5 }}>
+                  <Text style={[styles.countLabel, { color: colors.textSecondary }]}>{label}</Text>
+                  <View style={styles.sortRow}>
+                    {choices.map(([value, title]) => {
+                      const selected = filters[key] === value;
+                      return <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected }}
+                        onPress={() => setFilters(prev => ({ ...prev, [key]: selected ? undefined : value }))}
+                        style={[styles.sortChip, { minHeight: 44, justifyContent: "center", borderColor: colors.border, backgroundColor: selected ? colors.primary : colors.card }]}>
+                        <Text style={[styles.sortChipText, { color: selected ? "#fff" : colors.textSecondary }]}>{title}</Text>
+                      </Pressable>;
+                    })}
+                  </View>
+                </View>
+              ))}
+              <Pressable accessibilityRole="button" onPress={() => setFilters({})} style={{ minHeight: 44, justifyContent: "center" }}>
+                <Text style={{ color: colors.primary }}>Clear all filters</Text>
+              </Pressable>
             </View>
           ) : null}
 
@@ -659,10 +694,10 @@ export default function LibraryScreen() {
           >
             <EmptyState
               icon={query ? "search" : "film"}
-              title={query ? "No Results" : "Library Empty"}
+              title={query || activeFilterCount ? "No Results" : "Library Empty"}
               subtitle={
-                query
-                  ? `No media matching "${query}"`
+                query || activeFilterCount
+                  ? "No media matches your search and filters."
                   : "Add or sync audio and video from your device to build your library"
               }
             />

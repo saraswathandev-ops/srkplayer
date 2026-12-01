@@ -44,7 +44,7 @@ import {
   restoreVideo as restoreStoredVideo,
   restoreVideos as restoreStoredVideos,
   saveTrimmedClip as saveStoredTrimmedClip,
-  searchStoredVideos,
+  getFilteredMediaPage,
   toggleFavorite as toggleStoredFavorite,
   updateVideoDuration,
   upsertVideo,
@@ -74,8 +74,7 @@ import {
   type Playlist,
   type VideoDeleteMode,
   type VideoItem,
-  type MediaType,
-  type SortMode,
+  type MediaPageOptions,
 } from "@/types/player";
 import { type LibraryStats } from "@/types/libraryStats";
 
@@ -140,12 +139,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const fetchVideosPage = useCallback(async (options: { limit: number; offset: number; mediaType?: MediaType; query?: string; sortMode?: SortMode }) => {
-    if (options.query) {
-      return await searchStoredVideos(options.query, options.limit, options.offset, options.sortMode);
-    }
-    return await getVideos(options.limit, options.offset, options.mediaType, options.sortMode);
-  }, []);
+  const fetchVideosPage = useCallback((options: MediaPageOptions) => getFilteredMediaPage(options), []);
 
   const fetchRecentVideos = useCallback((limit = 10, offset = 0) => getRecentVideosPaged(limit, offset), []);
   const fetchContinueWatching = useCallback((limit = 10, offset = 0) => getContinueWatchingVideosPaged(limit, offset), []);
