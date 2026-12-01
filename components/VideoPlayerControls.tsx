@@ -159,6 +159,8 @@ export function VideoPlayerControls({
   const [barWidth, setBarWidth] = useState(0);
   const [unlockHoldProgress, setUnlockHoldProgress] = useState(0);
   const [aspectPickerVisible, setAspectPickerVisible] = useState(false);
+  const [fineSeek, setFineSeek] = useState(false);
+  const seekStep = fineSeek ? 1 : TIMELINE_SEEK_STEP_SECONDS;
   const isAudioMode = mediaType === "audio";
   const unlockHoldTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unlockHoldInterval = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -336,6 +338,10 @@ export function VideoPlayerControls({
       onPress: () => triggerAction(onToggleLoop),
       active: loopMode !== "none",
     });
+    add("Playback", {
+      key: "seek-step", title: "Seek step", value: fineSeek ? "Fine · 1 second" : "Quick · 10 seconds",
+      onPress: () => setFineSeek(current => !current), active: fineSeek,
+    });
     if (onOpenChapters) add("Playback", {
       key: "chapters", title: "Chapters", value: chapterLabel || "Jump to chapter", onPress: () => triggerAction(onOpenChapters),
     });
@@ -486,7 +492,7 @@ export function VideoPlayerControls({
     });
     return Object.values(sections).flat();
   }, [
-    abStart, abEnd, onMarkAbStart, onMarkAbEnd, onClearAb, onOpenChapters, chapterLabel,
+    abStart, abEnd, onMarkAbStart, onMarkAbEnd, onClearAb, onOpenChapters, chapterLabel, fineSeek,
     audioTrackLabel, backgroundPlay, decoderMode, forcedAspectRatio, isAudioMode, isMuted, loopIcon,
     loopLabel, loopMode, nightMode, orientationLabel, sleepTimerRemaining, speed, trimLabel, volumeBoost,
     zoomLabel, onConvertAudioAction, onCycleAudioTrack, onCycleDecoderMode, onCycleOrientation,
@@ -624,7 +630,7 @@ export function VideoPlayerControls({
               accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
               onAccessibilityAction={({ nativeEvent: { actionName } }) => {
                 if (!timelineEnabled || (actionName !== "increment" && actionName !== "decrement")) return;
-                const delta = actionName === "increment" ? TIMELINE_SEEK_STEP_SECONDS : -TIMELINE_SEEK_STEP_SECONDS;
+                const delta = actionName === "increment" ? seekStep : -seekStep;
                 onSeek(Math.min(safeDuration, Math.max(0, safePosition + delta)));
               }}
               onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
@@ -716,11 +722,11 @@ export function VideoPlayerControls({
           </Pressable>
 
           {showQuickSeek ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Rewind 10 seconds"
+            <Pressable accessibilityRole="button" accessibilityLabel={`Rewind ${seekStep} seconds`}
               accessibilityState={{ disabled: safeDuration <= 0 }}
-              disabled={safeDuration <= 0} onPress={() => triggerAction(() => seekBy(-TIMELINE_SEEK_STEP_SECONDS))}
+              disabled={safeDuration <= 0} onPress={() => triggerAction(() => seekBy(-seekStep))}
               style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed, safeDuration <= 0 && styles.centerSkipBtnDisabled]}>
-              <MaterialCommunityIcons name="rewind-10" size={25} color="#fff" />
+              <MaterialCommunityIcons name={fineSeek ? "rewind" : "rewind-10"} size={25} color="#fff" />
             </Pressable>
           ) : null}
           <Pressable
@@ -738,11 +744,11 @@ export function VideoPlayerControls({
           </Pressable>
 
           {showQuickSeek ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Forward 10 seconds"
+            <Pressable accessibilityRole="button" accessibilityLabel={`Forward ${seekStep} seconds`}
               accessibilityState={{ disabled: safeDuration <= 0 }}
-              disabled={safeDuration <= 0} onPress={() => triggerAction(() => seekBy(TIMELINE_SEEK_STEP_SECONDS))}
+              disabled={safeDuration <= 0} onPress={() => triggerAction(() => seekBy(seekStep))}
               style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed, safeDuration <= 0 && styles.centerSkipBtnDisabled]}>
-              <MaterialCommunityIcons name="fast-forward-10" size={25} color="#fff" />
+              <MaterialCommunityIcons name={fineSeek ? "fast-forward" : "fast-forward-10"} size={25} color="#fff" />
             </Pressable>
           ) : null}
           <Pressable
