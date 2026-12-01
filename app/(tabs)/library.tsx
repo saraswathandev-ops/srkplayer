@@ -11,6 +11,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { EmptyState } from "@/components/EmptyState";
@@ -41,6 +42,8 @@ const PAGE_SIZE = 50;
 
 export default function LibraryScreen() {
   const navigation = useNavigation<any>();
+  const { width } = useWindowDimensions();
+  const gridColumns = width >= 1000 ? 4 : width >= 650 ? 3 : 2;
   const { colors } = useAppTheme();
   const { topPad, bottomPad } = useScreenSpacing();
   const {
@@ -577,12 +580,14 @@ export default function LibraryScreen() {
             <View style={styles.listHost}>
               <FlashList
                 data={folders}
-                estimatedItemSize={80}
+                key={`folders-${viewMode}-${viewMode === "grid" ? gridColumns : 1}`}
+                numColumns={viewMode === "grid" ? gridColumns : 1}
+                estimatedItemSize={viewMode === "grid" ? 156 : 90}
                 keyExtractor={(item) => item.id}
                 onEndReached={loadMoreFolders}
                 onEndReachedThreshold={0.5}
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ ...styles.list, paddingBottom: bottomPad }}
+                contentContainerStyle={{ ...styles.list, paddingBottom: bottomPad, ...(viewMode === "grid" ? styles.gridList : {}) }}
                 refreshControl={
                   <RefreshControl
                     refreshing={isRefreshing}
@@ -591,10 +596,9 @@ export default function LibraryScreen() {
                   />
                 }
                 renderItem={({ item }) => (
-                  <FolderCard 
-                    folder={item} 
-                    onLongPress={handleFolderLongPress}
-                  />
+                  <View style={viewMode === "grid" ? styles.gridItem : null}>
+                    <FolderCard folder={item} grid={viewMode === "grid"} onLongPress={handleFolderLongPress} />
+                  </View>
                 )}
               />
             </View>
@@ -632,8 +636,8 @@ export default function LibraryScreen() {
               onEndReachedThreshold={0.5}
               extraData={selectedVideoIds}
               keyExtractor={(item) => item.id}
-              numColumns={viewMode === "grid" ? 2 : 1}
-              key={viewMode}
+              numColumns={viewMode === "grid" ? gridColumns : 1}
+              key={`videos-${viewMode}-${viewMode === "grid" ? gridColumns : 1}`}
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{
                 ...styles.list,
