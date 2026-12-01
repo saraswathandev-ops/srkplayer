@@ -565,7 +565,19 @@ export async function backfillMissingVideoThumbnails(limit = 100) {
   return updatedCount;
 }
 
-export async function ensureVideoThumbnail(id: string) {
+const thumbnailRequests = new Map<string, Promise<boolean>>();
+
+export function ensureVideoThumbnail(id: string): Promise<boolean> {
+  const existing = thumbnailRequests.get(id);
+  if (existing) return existing;
+  const request = generateMissingVideoThumbnail(id).finally(() => {
+    if (thumbnailRequests.get(id) === request) thumbnailRequests.delete(id);
+  });
+  thumbnailRequests.set(id, request);
+  return request;
+}
+
+async function generateMissingVideoThumbnail(id: string): Promise<boolean> {
   await initDB();
 
   const row = await db.getFirstAsync<

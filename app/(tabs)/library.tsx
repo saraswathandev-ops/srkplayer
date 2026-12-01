@@ -61,6 +61,11 @@ export default function LibraryScreen() {
   const swipeNavigation = useTabSwipeNavigation("library");
 
   const [query, setQuery] = useState("");
+  const [settledQuery, setSettledQuery] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledQuery(query.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
   const [sortMode, setSortMode] = useState<SortMode>("date");
   const [viewMode, setViewMode] = useState<"grid" | "list">("list");
   const [browserMode, setBrowserMode] = useState<BrowserMode>("folders");
@@ -84,6 +89,9 @@ export default function LibraryScreen() {
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
 
+  const folderRequestVersion = useRef(0);
+  const folderRequestBusy = useRef(false);
+  const thumbnailAttempts = useRef(new Set<string>());
   const videoRequestVersion = useRef(0);
   const videoRequestBusy = useRef(false);
 
@@ -93,7 +101,7 @@ export default function LibraryScreen() {
     setIsLoadingMore(true);
     try {
       const results = await fetchVideosPage({
-        limit: PAGE_SIZE, offset: 0, mediaType: "video", query, sortMode,
+        limit: PAGE_SIZE, offset: 0, mediaType: "video", query: settledQuery, sortMode,
       });
       if (version !== videoRequestVersion.current) return;
       setPagedVideos(results);
@@ -107,7 +115,7 @@ export default function LibraryScreen() {
         setIsLoadingMore(false);
       }
     }
-  }, [fetchVideosPage, query, sortMode]);
+  }, [fetchVideosPage, settledQuery, sortMode]);
 
   useEffect(() => {
     if (browserMode === "videos") void loadInitialVideos();
@@ -124,7 +132,7 @@ export default function LibraryScreen() {
     setIsLoadingMore(true);
     try {
       const results = await fetchVideosPage({
-        limit: PAGE_SIZE, offset, mediaType: "video", query, sortMode,
+        limit: PAGE_SIZE, offset, mediaType: "video", query: settledQuery, sortMode,
       });
       if (version !== videoRequestVersion.current) return;
       setPagedVideos(prev => {
@@ -145,31 +153,59 @@ export default function LibraryScreen() {
         setIsLoadingMore(false);
       }
     }
-  }, [hasMore, isLoadingMore, browserMode, fetchVideosPage, offset, query, sortMode]);
+  }, [hasMore, isLoadingMore, browserMode, fetchVideosPage, offset, settledQuery, sortMode]);
 
   const loadInitialFolders = useCallback(async () => {
+    const version = ++folderRequestVersion.current;
+    folderRequestBusy.current = true;
     setIsLoadingMoreFolders(true);
-    const [nextFolders, count] = await Promise.all([
-      getFolders(PAGE_SIZE, 0, query),
-      getFolderCount(query),
-    ]);
-    L.db('folders page loaded', { count: nextFolders.length, total: count, offset: 0 });
-    setFolders(nextFolders);
-    setFolderCount(count);
-    setFolderOffset(nextFolders.length);
-    setHasMoreFolders(nextFolders.length < count);
-    setIsLoadingMoreFolders(false);
-  }, [query]);
+    try {
+      const [nextFolders, count] = await Promise.all([
+        getFolders(PAGE_SIZE, 0, settledQuery),
+        getFolderCount(settledQuery),
+      ]);
+      if (version !== folderRequestVersion.current) return;
+      setFolders(nextFolders);
+      setFolderCount(count);
+      setFolderOffset(nextFolders.length);
+      setHasMoreFolders(nextFolders.length > 0 && nextFolders.length < count);
+    } catch (error) {
+      console.warn("Failed to load folders", error);
+    } finally {
+      if (version === folderRequestVersion.current) {
+        folderRequestBusy.current = false;
+        setIsLoadingMoreFolders(false);
+      }
+    }
+  }, [settledQuery]);
 
   const loadMoreFolders = useCallback(async () => {
-    if (!hasMoreFolders || isLoadingMoreFolders || browserMode !== "folders") return;
+    if (!hasMoreFolders || isLoadingMoreFolders || folderRequestBusy.current || browserMode !== "folders") return;
+    const version = folderRequestVersion.current;
+    folderRequestBusy.current = true;
     setIsLoadingMoreFolders(true);
-    const nextFolders = await getFolders(PAGE_SIZE, folderOffset, query);
-    setFolders((prev) => [...prev, ...nextFolders]);
-    setFolderOffset((prev) => prev + nextFolders.length);
-    setHasMoreFolders(folderOffset + nextFolders.length < folderCount);
-    setIsLoadingMoreFolders(false);
-  }, [browserMode, folderCount, folderOffset, hasMoreFolders, isLoadingMoreFolders, query]);
+    try {
+      const nextFolders = await getFolders(PAGE_SIZE, folderOffset, settledQuery);
+      if (version !== folderRequestVersion.current) return;
+      setFolders(prev => {
+        const seen = new Set(prev.map(folder => folder.id));
+        return [...prev, ...nextFolders.filter(folder => {
+          if (seen.has(folder.id)) return false;
+          seen.add(folder.id);
+          return true;
+        })];
+      });
+      setFolderOffset(prev => prev + nextFolders.length);
+      setHasMoreFolders(nextFolders.length > 0 && folderOffset + nextFolders.length < folderCount);
+    } catch (error) {
+      console.warn("Failed to load more folders", error);
+    } finally {
+      if (version === folderRequestVersion.current) {
+        folderRequestBusy.current = false;
+        setIsLoadingMoreFolders(false);
+      }
+    }
+  }, [browserMode, folderCount, folderOffset, hasMoreFolders, isLoadingMoreFolders, settledQuery]);
 
   const recentVideoItems = useMemo(
     () => recentVideos.filter((video) => video.mediaType === "video"),
@@ -189,6 +225,10 @@ export default function LibraryScreen() {
     if (browserMode === "folders") {
       void loadInitialFolders();
     }
+    return () => {
+      folderRequestVersion.current++;
+      folderRequestBusy.current = false;
+    };
   }, [browserMode, loadInitialFolders, videoCount]);
 
   useEffect(() => {
@@ -197,7 +237,8 @@ export default function LibraryScreen() {
         (video) =>
           !video.isClip &&
           !video.thumbnail &&
-          !video.thumbnailHash
+          !video.thumbnailHash &&
+          !thumbnailAttempts.current.has(video.id)
       )
       .slice(0, 8);
 
@@ -208,17 +249,18 @@ export default function LibraryScreen() {
     let cancelled = false;
 
     void (async () => {
+      let changed = false;
       for (const video of candidates) {
-        if (cancelled) return;
-
-        const updated = await ensureVideoThumbnail(video.id);
-
-        if (!updated || cancelled) {
-          continue;
+        if (cancelled) break;
+        if (thumbnailAttempts.current.size >= 256) thumbnailAttempts.current.clear();
+        thumbnailAttempts.current.add(video.id);
+        try {
+          changed = (await ensureVideoThumbnail(video.id)) || changed;
+        } catch (error) {
+          console.warn("Thumbnail generation skipped", error);
         }
-
-        await reloadVideos();
       }
+      if (changed && !cancelled) await reloadVideos().catch(error => console.warn("Thumbnail refresh failed", error));
     })();
 
     return () => {
@@ -298,6 +340,7 @@ export default function LibraryScreen() {
   }, [selectedVideoIds, addVideosToPlaylist, clearSelection]);
 
   const handleRefresh = () => {
+    thumbnailAttempts.current.clear();
     L.sync('manual refresh triggered');
     void refreshDeviceVideos();
   };
