@@ -16,6 +16,7 @@ import { getThumbnailUri } from "@/utils/thumbnailSource";
 type Props = {
   video: VideoItem;
   compact?: boolean;
+  grid?: boolean;
   onPress?: (video: VideoItem) => void;
   onLongPress?: (video: VideoItem) => void;
   selected?: boolean;
@@ -27,6 +28,7 @@ type Props = {
 function VideoCardComponent({
   video,
   compact = false,
+  grid = false,
   onPress,
   onLongPress,
   selected = false,
@@ -241,6 +243,46 @@ function VideoCardComponent({
 
   const trailingNode = selectionMode ? defaultTrailing : (trailing ?? defaultTrailing);
 
+  if (grid) {
+    const durationLabel = Number.isFinite(durationSeconds) && durationSeconds > 0 ? formatDuration(durationSeconds) : null;
+    const metadata = [video.size > 0 ? formatFileSize(video.size) : null, video.isClip ? "Clip" : null].filter(Boolean).join(" · ");
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[video.title, durationLabel, metadata].filter(Boolean).join(", ")}
+        accessibilityState={selectionMode ? { selected } : undefined}
+        onPress={handlePress}
+        onLongPress={handleLongPress}
+        style={({ pressed }) => [styles.gridCard, {
+          backgroundColor: selected ? `${colors.primary}12` : glassSurface,
+          borderColor: selected ? colors.primary : colors.border,
+          opacity: pressed ? 0.85 : 1,
+        }]}
+      >
+        <View style={[styles.gridThumbnail, { backgroundColor: `${colors.primary}18` }]}>
+          {hasImage ? (
+            <FastImage source={{ uri: resolvedThumbnailUri ?? undefined }} style={styles.thumbImage} resizeMode={FastImage.resizeMode.cover} />
+          ) : (
+            <Feather name={mediaIconName} size={28} color={colors.primary} />
+          )}
+          {durationLabel ? (
+            <View style={styles.gridDurationBadge}><Text style={styles.gridDurationText}>{durationLabel}</Text></View>
+          ) : null}
+          {progress > 0 ? (
+            <View style={styles.progressBar}><View style={[styles.progressFill, { width: `${progress * 100}%` as const, backgroundColor: colors.primary }]} /></View>
+          ) : null}
+        </View>
+        <View style={styles.gridInfo}>
+          <View style={styles.gridText}>
+            <Text numberOfLines={2} style={[styles.gridTitle, { color: colors.text }]}>{video.title}</Text>
+            {metadata ? <Text numberOfLines={1} style={[styles.compactMeta, { color: colors.textSecondary }]}>{metadata}</Text> : null}
+          </View>
+          {trailingNode}
+        </View>
+      </Pressable>
+    );
+  }
+
   if (compact) {
     return (
       <Pressable
@@ -449,6 +491,13 @@ function VideoCardComponent({
 export const VideoCard = memo(VideoCardComponent);
 
 const styles = StyleSheet.create({
+  gridCard: { borderRadius: 16, borderWidth: 1, overflow: "hidden", marginBottom: 10 },
+  gridThumbnail: { width: "100%", aspectRatio: 16 / 9, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  gridDurationBadge: { position: "absolute", right: 6, bottom: 8, backgroundColor: "rgba(0,0,0,0.78)", borderRadius: 5, paddingHorizontal: 6, paddingVertical: 3 },
+  gridDurationText: { color: "#fff", fontSize: 11, fontFamily: "Inter_600SemiBold", fontVariant: ["tabular-nums"] },
+  gridInfo: { flexDirection: "row", alignItems: "center", padding: 10, gap: 4, minHeight: 66 },
+  gridText: { flex: 1, minWidth: 0, gap: 4 },
+  gridTitle: { fontSize: 13, lineHeight: 18, fontFamily: "Inter_600SemiBold" },
   card: {
     borderRadius: 20,
     padding: 10,

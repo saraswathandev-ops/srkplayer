@@ -624,7 +624,7 @@ export default function LibraryScreen() {
           <View style={styles.listHost}>
             <FlashList
               ref={flashListRef}
-              estimatedItemSize={viewMode === "grid" ? 210 : 90}
+              estimatedItemSize={viewMode === "grid" ? 180 : 90}
               onScroll={handleScroll}
               scrollEventThrottle={16}
               data={pagedVideos}
@@ -652,6 +652,7 @@ export default function LibraryScreen() {
                   <VideoCard
                     video={item}
                     compact={viewMode === "list"}
+                    grid={viewMode === "grid"}
                     onPress={selectionMode ? () => toggleSelection(item.id) : () => {
                       L.nav('open player (list)', { id: item.id, title: item.title });
                       setCurrentVideo(item);
