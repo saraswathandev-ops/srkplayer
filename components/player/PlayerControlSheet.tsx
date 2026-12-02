@@ -19,9 +19,10 @@ type Props = {
   title: string;
   actions: PlayerControlAction[];
   onClose: () => void;
+  sidePanel?: boolean;
 };
 
-function PlayerControlSheetBase({ visible, title, actions, onClose }: Props) {
+function PlayerControlSheetBase({ visible, title, actions, onClose, sidePanel = false }: Props) {
   const insets = useSafeAreaInsets();
   const sections = new Map<string | undefined, PlayerControlAction[]>();
   for (const action of actions) {
@@ -31,11 +32,14 @@ function PlayerControlSheetBase({ visible, title, actions, onClose }: Props) {
   }
 
   return (
-    <Modal transparent animationType="slide" visible={visible} onRequestClose={onClose}>
-      <View style={[styles.backdrop, { paddingLeft: insets.left, paddingRight: insets.right }]}>
+    <Modal transparent animationType="none" visible={visible} onRequestClose={onClose}>
+      <View style={[
+        styles.backdrop,
+        sidePanel && styles.backdropSide,
+        { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: sidePanel ? insets.bottom : 0 },
+      ]}>
         <Pressable style={StyleSheet.absoluteFill} accessible={false} importantForAccessibility="no" onPress={onClose} />
-        <View style={[styles.sheet, { paddingBottom: Math.max(12, insets.bottom) }]} accessibilityViewIsModal>
-          <View style={styles.handle} />
+        <View style={[styles.sheet, sidePanel && styles.sheetSide, { paddingBottom: sidePanel ? 12 : Math.max(12, insets.bottom) }]} accessibilityViewIsModal>
           <View style={styles.header}>
             <Text style={styles.title} accessibilityRole="header">{title}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.close}>
@@ -71,7 +75,8 @@ export const PlayerControlSheet = memo(PlayerControlSheetBase);
 const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.55)" },
   sheet: { width: "100%", maxWidth: 560, maxHeight: "82%", alignSelf: "center", borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: "rgba(20,24,34,0.98)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.16)" },
-  handle: { alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.38)", marginTop: 10 },
+  backdropSide: { alignItems: "flex-end", justifyContent: "center" },
+  sheetSide: { alignSelf: "flex-end", width: "48%", maxWidth: 420, height: "100%", maxHeight: "100%", borderTopRightRadius: 0, borderBottomLeftRadius: 24 },
   header: { minHeight: 56, flexShrink: 0, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "rgba(255,255,255,0.12)" },
   title: { flex: 1, color: "#fff", fontSize: 18, fontWeight: "700" },
   close: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
