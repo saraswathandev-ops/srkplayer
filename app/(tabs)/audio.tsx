@@ -120,7 +120,7 @@ export default function AudioScreen() {
     addVideosToPlaylist,
     videoCount,
   } = usePlayer();
-  const { playAudio } = useTrackPlayer();
+  const { playAudio, activeId, enqueue } = useTrackPlayer();
   const { refreshDeviceVideos, isRefreshing, syncError } = useDeviceVideoSync();
   const swipeNavigation = useTabSwipeNavigation("audio");
 
@@ -317,6 +317,16 @@ export default function AudioScreen() {
       ]
     );
   }, [selectedAudioIds, removeVideos, clearSelection]);
+
+  const handleEnqueue = useCallback(async (next: boolean) => {
+    const items = visibleTracks.filter(track => selectedAudioIdSet.has(track.id));
+    try {
+      await enqueue(items, next);
+      clearSelection();
+    } catch (error) {
+      Alert.alert("Queue", error instanceof Error ? error.message : "Could not add songs.");
+    }
+  }, [visibleTracks, selectedAudioIdSet, enqueue, clearSelection]);
 
   const handleAddToPlaylist = useCallback((playlistId: string) => {
     const ids = [...selectedAudioIds];
@@ -547,6 +557,10 @@ export default function AudioScreen() {
         onCancel={clearSelection}
         onSelectAll={handleSelectAllToggle}
         actions={[
+          ...(activeId ? [
+            { icon: "list" as const, label: "Queue", onPress: () => void handleEnqueue(false) },
+            { icon: "skip-forward" as const, label: "Play next", onPress: () => void handleEnqueue(true) },
+          ] : []),
           {
             icon: "plus",
             label: "Add to Playlist",

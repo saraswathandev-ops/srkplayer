@@ -144,10 +144,21 @@ export default function AudioPlayerScreen() {
         toggleShuffle,
         setRate,
         setSystemVolume,
+        queue, moveQueued, removeQueued, jumpToQueued,
     } = useTrackPlayer();
 
     const [speedIndex, setSpeedIndex] = useState(SPEED_OPTIONS.indexOf(1));
     const [menuVisible, setMenuVisible] = useState(false);
+    const [queueVisible, setQueueVisible] = useState(false);
+    const [queueBusy, setQueueBusy] = useState(false);
+    const queueActiveIndex = queue.findIndex(item => item.id === activeId);
+    const runQueueAction = async (action: () => Promise<void>) => {
+        if (queueBusy) return;
+        setQueueBusy(true);
+        try { await action(); }
+        catch (error) { Alert.alert('Queue', error instanceof Error ? error.message : 'Could not update queue.'); }
+        finally { setQueueBusy(false); }
+    };
     const [playlistModalVisible, setPlaylistModalVisible] = useState(false);
     const [lyricsVisible, setLyricsVisible] = useState(false);
 const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(null);
@@ -622,6 +633,38 @@ const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(nu
                 </Pressable>
             </View>
 
+            <Pressable accessibilityRole="button" accessibilityLabel="Open playback queue" onPress={() => setQueueVisible(true)}
+                style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                <Feather name="list" size={19} color={colors.primary} />
+                <Text style={{ color: colors.text }}>Queue · {queue.length} songs</Text>
+            </Pressable>
+            <Modal visible={queueVisible} animationType="slide" transparent onRequestClose={() => setQueueVisible(false)}>
+                <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: '#0008' }}>
+                    <View style={{ height: '75%', backgroundColor: colors.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: insets.bottom + 12 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <Text style={{ color: colors.text, fontSize: 20, fontFamily: 'Inter_700Bold' }}>Play queue ({queue.length})</Text>
+                            <Pressable accessibilityLabel="Close queue" accessibilityRole="button" onPress={() => setQueueVisible(false)} style={{ padding: 12 }}><Feather name="x" size={22} color={colors.text} /></Pressable>
+                        </View>
+                        <ScrollView>
+                            {queue.map((item, index) => (
+                                <View key={item.id} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 58, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                                    <Pressable disabled={queueBusy} accessibilityRole="button" onPress={() => void runQueueAction(() => jumpToQueued(item.id))} style={{ flex: 1, paddingVertical: 10 }}>
+                                        <Text numberOfLines={1} style={{ color: index === queueActiveIndex ? colors.primary : colors.text }}>{index + 1}. {item.title}</Text>
+                                        <Text numberOfLines={1} style={{ color: colors.textSecondary, fontSize: 12 }}>{index === queueActiveIndex ? 'Now playing' : item.artist || 'Unknown artist'}</Text>
+                                    </Pressable>
+                                    {queueActiveIndex >= 0 && index > queueActiveIndex ? (
+                                        <>
+                                            <Pressable disabled={queueBusy || index === queueActiveIndex + 1} accessibilityRole="button" accessibilityLabel="Move song up" onPress={() => void runQueueAction(() => moveQueued(item.id, -1))} style={{ padding: 10, opacity: index === queueActiveIndex + 1 ? .3 : 1 }}><Feather name="chevron-up" size={20} color={colors.text} /></Pressable>
+                                            <Pressable disabled={queueBusy || index === queue.length - 1} accessibilityRole="button" accessibilityLabel="Move song down" onPress={() => void runQueueAction(() => moveQueued(item.id, 1))} style={{ padding: 10, opacity: index === queue.length - 1 ? .3 : 1 }}><Feather name="chevron-down" size={20} color={colors.text} /></Pressable>
+                                            <Pressable disabled={queueBusy} accessibilityRole="button" accessibilityLabel="Remove from queue" onPress={() => void runQueueAction(() => removeQueued(item.id))} style={{ padding: 10 }}><Feather name="x" size={20} color={colors.textSecondary} /></Pressable>
+                                        </>
+                                    ) : null}
+                                </View>
+                            ))}
+                        </ScrollView>
+                    </View>
+                </View>
+            </Modal>
             <View style={styles.volumeSection}>
                 <Pressable
                     accessibilityLabel={volume > 0.01 ? 'Mute audio' : 'Unmute audio'}

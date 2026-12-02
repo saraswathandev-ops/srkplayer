@@ -48,6 +48,11 @@ export interface TrackPlayerContextType {
     repeatMode: RepeatMode;
     shuffleEnabled: boolean;
     volume: number;
+    queue: VideoItem[];
+    enqueue: (items: VideoItem[], next?: boolean) => Promise<void>;
+    moveQueued: (id: string, direction: -1 | 1) => Promise<void>;
+    removeQueued: (id: string) => Promise<void>;
+    jumpToQueued: (id: string) => Promise<void>;
     /** Load a list of audio VideoItems and start playing at startIndex */
     playAudio: (videos: VideoItem[], startIndex?: number) => Promise<void>;
     playPause: () => Promise<void>;
@@ -108,6 +113,8 @@ export function TrackPlayerProvider({ children }: { children: React.ReactNode })
         position: 0,
     });
     const queueRef = useRef<VideoItem[]>([]);
+    const [queue, setQueue] = useState<VideoItem[]>([]);
+    const queueEditing = useRef(false);
     const orderedQueueRef = useRef<VideoItem[]>([]);
     const { incrementPlayCount, updateLastPosition } = usePlayer();
     const activeTrack = useActiveTrack();
@@ -232,6 +239,10 @@ export function TrackPlayerProvider({ children }: { children: React.ReactNode })
     // Actions
     // -------------------------------------------------------------------------
     const playAudio = useCallback(async (videos: VideoItem[], startIndex = 0) => {
+        if (queueEditing.current) return;
+        const selectedId = videos[startIndex]?.id;
+        videos = [...new Map(videos.map(video => [video.id, video])).values()];
+        startIndex = Math.max(0, videos.findIndex(video => video.id === selectedId));
         pendingPlayRequestRef.current = { videos, startIndex };
         const requestId = ++playRequestIdRef.current;
 
@@ -258,8 +269,6 @@ export function TrackPlayerProvider({ children }: { children: React.ReactNode })
                     title: requestedVideos[requestedStartIndex]?.title,
                 });
                 if (tracks.length === 0) continue;
-                queueRef.current = requestedVideos;
-                orderedQueueRef.current = requestedVideos;
                 setShuffleEnabled(false);
             // Stop any active video session — PlayerManager fires the stop callback on player.tsx
                 await PlayerManager.playAudio();
@@ -288,6 +297,9 @@ export function TrackPlayerProvider({ children }: { children: React.ReactNode })
                     if (activeRequestId !== playRequestIdRef.current) continue;
                 }
 
+                queueRef.current = requestedVideos;
+                orderedQueueRef.current = requestedVideos;
+                setQueue(requestedVideos);
                 await TrackPlayer.play();
                 if (activeRequestId !== playRequestIdRef.current) continue;
 
@@ -310,12 +322,82 @@ export function TrackPlayerProvider({ children }: { children: React.ReactNode })
             ? Math.max(0, videos.findIndex((video) => video.id === targetActiveId))
             : 0;
 
-        queueRef.current = videos;
         await TrackPlayer.reset();
         await TrackPlayer.add(tracks);
         if (activeIndex > 0) {
             await TrackPlayer.skip(activeIndex);
         }
+        queueRef.current = videos;
+        setQueue(videos);
+    }, []);
+
+    // Native queue mutations preserve the active track and playback position.
+    const editQueue = useCallback(async (operation: (items: VideoItem[], active: number) => Promise<VideoItem[]>) => {
+        if (queueEditing.current || playInFlightRef.current || !isTrackPlayerReady()) throw new Error("Player busy or unavailable. Try again.");
+        queueEditing.current = true;
+        const version = playRequestIdRef.current;
+        try {
+            const nativeQueue = await TrackPlayer.getQueue();
+            const current = queueRef.current;
+            if (nativeQueue.length !== current.length || nativeQueue.some((track, index) => String(track.id) !== current[index].id)) {
+                throw new Error("Queue changed. Start playback again to synchronize.");
+            }
+            const active = await TrackPlayer.getActiveTrackIndex();
+            if (active == null) throw new Error("No active track");
+            if (version !== playRequestIdRef.current) throw new Error("Playback changed");
+            const updated = await operation(current, active);
+            if (version !== playRequestIdRef.current) return;
+            queueRef.current = updated;
+            // Manual edits define a new order, including while shuffled.
+            orderedQueueRef.current = updated;
+            setQueue(updated);
+        } finally {
+            queueEditing.current = false;
+        }
+    }, []);
+
+    const enqueue = useCallback(async (items: VideoItem[], next = false) => {
+        await editQueue(async (current, active) => {
+            const seen = new Set(current.map(item => item.id));
+            const fresh = items.filter(item => {
+                if (item.mediaType !== "audio" || seen.has(item.id)) return false;
+                seen.add(item.id);
+                return true;
+            });
+            if (!fresh.length) return current;
+            const index = next ? active + 1 : current.length;
+            await TrackPlayer.add(fresh.map(videoItemToTrack), index === current.length ? undefined : index);
+            return [...current.slice(0, index), ...fresh, ...current.slice(index)];
+        });
+    }, [editQueue]);
+
+    const moveQueued = useCallback(async (id: string, direction: -1 | 1) => {
+        await editQueue(async (current, active) => {
+            const from = current.findIndex(item => item.id === id);
+            const to = from + direction;
+            if (from <= active || to <= active || to >= current.length) throw new Error("Only upcoming songs can be reordered.");
+            await TrackPlayer.move(from, to);
+            const updated = [...current];
+            const [item] = updated.splice(from, 1);
+            updated.splice(to, 0, item);
+            return updated;
+        });
+    }, [editQueue]);
+
+    const removeQueued = useCallback(async (id: string) => {
+        await editQueue(async (current, active) => {
+            const index = current.findIndex(item => item.id === id);
+            if (index <= active) throw new Error("Only upcoming songs can be removed.");
+            await TrackPlayer.remove(index);
+            return current.filter(item => item.id !== id);
+        });
+    }, [editQueue]);
+
+    const jumpToQueued = useCallback(async (id: string) => {
+        if (queueEditing.current || playInFlightRef.current || !isTrackPlayerReady()) throw new Error("Player busy");
+        const index = queueRef.current.findIndex(item => item.id === id);
+        if (index < 0) return;
+        await TrackPlayer.skip(index);
     }, []);
 
     const shuffleQueue = useCallback((items: VideoItem[], targetActiveId?: string | null) => {
@@ -383,6 +465,7 @@ export function TrackPlayerProvider({ children }: { children: React.ReactNode })
         await setRepeat(next);
     }, [repeatMode, setRepeat]);
     const toggleShuffle = useCallback(async () => {
+        if (queueEditing.current || playInFlightRef.current) return;
         const queue = queueRef.current;
         const nextShuffle = !shuffleEnabled;
         const resumePosition = position;
@@ -427,6 +510,7 @@ export function TrackPlayerProvider({ children }: { children: React.ReactNode })
         lastSavedPlaybackRef.current = { id: null, position: 0 };
         queueRef.current = [];
         orderedQueueRef.current = [];
+        setQueue([]);
         setAudioPlayInFlight(false);
         L.audio('stopPlayer called', { requestId });
         try {
@@ -446,6 +530,11 @@ export function TrackPlayerProvider({ children }: { children: React.ReactNode })
         repeatMode,
         shuffleEnabled,
         volume,
+        queue,
+        enqueue,
+        moveQueued,
+        removeQueued,
+        jumpToQueued,
         playAudio,
         playPause,
         skipToNext,
@@ -468,6 +557,11 @@ export function TrackPlayerProvider({ children }: { children: React.ReactNode })
         repeatMode,
         shuffleEnabled,
         volume,
+        queue,
+        enqueue,
+        moveQueued,
+        removeQueued,
+        jumpToQueued,
         playAudio,
         playPause,
         skipToNext,
