@@ -27,6 +27,7 @@ function parseTimestamp(value: string): number | null {
     if (!match) return null;
     const minutes = Number(match[1]);
     const seconds = Number(match[2]);
+    if (seconds >= 60) return null;
     const fraction = match[3] ?? '0';
     const fractionSeconds = Number(fraction) / (fraction.length === 1 ? 10 : fraction.length === 2 ? 100 : 1000);
     return minutes * 60 + seconds + fractionSeconds;
@@ -34,6 +35,8 @@ function parseTimestamp(value: string): number | null {
 
 export function parseLrc(raw: string): LyricLine[] {
     const result: LyricLine[] = [];
+    const offsetMatch = /\[offset\s*:\s*([+-]?\d+)\s*\]/i.exec(raw);
+    const offset = offsetMatch ? Number(offsetMatch[1]) / 1000 : 0;
     for (const sourceLine of raw.replace(/\r/g, '').split('\n')) {
         const matches = [...sourceLine.matchAll(/\[([^\]]+)\]/g)];
         if (!matches.length) continue;
@@ -42,10 +45,10 @@ export function parseLrc(raw: string): LyricLine[] {
 
         for (const match of matches) {
             const time = parseTimestamp(match[1]);
-            if (time !== null) result.push({ time, text });
+            if (time !== null) result.push({ time: Math.max(0, time + offset), text });
         }
     }
-    return result.sort((a, b) => a.time - b.time);
+    return result.sort((a, b) => a.time - b.time).filter((line, index, all) => index === 0 || line.time !== all[index - 1].time || line.text !== all[index - 1].text);
 }
 
 function buildCachePath(trackId: string): string | null {
@@ -57,13 +60,31 @@ async function readLocal(path: string | null): Promise<LyricsResult | null> {
     if (!path) return null;
     try {
         const info = await FileSystem.getInfoAsync(path);
-        if (!info.exists || info.isDirectory) return null;
+        if (!info.exists || info.isDirectory || Number(info.size ?? 0) > 1024 * 1024) return null;
         const raw = await RNFS.readFile(path.replace(/^file:\/\//, ''), 'utf8');
         const lines = parseLrc(raw);
         return lines.length ? { lines, source: 'local', synced: true } : null;
     } catch {
         return null;
     }
+}
+
+async function readSidecar(uri?: string | null): Promise<LyricsResult | null> {
+    if (!uri || (!uri.startsWith('file:///') && !uri.startsWith('/'))) return null;
+    const path = uri.replace(/\.[^./]+$/, '');
+    if (path === uri) return null;
+    for (const suffix of ['.lrc', '.LRC']) {
+        const result = await readLocal(path + suffix);
+        if (result) return result;
+    }
+    return null;
+}
+
+async function fetchWithTimeout(url: string) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try { return await fetch(url, { signal: controller.signal }); }
+    finally { clearTimeout(timer); }
 }
 
 async function saveLocal(path: string | null, raw: string): Promise<void> {
@@ -77,9 +98,11 @@ async function saveLocal(path: string | null, raw: string): Promise<void> {
 }
 
 export async function getLyrics(
-    track: { id: string; title: string; artist?: string | null; duration?: number | null },
+    track: { id: string; title: string; artist?: string | null; duration?: number | null; uri?: string | null },
     forceRefresh = false,
 ): Promise<LyricsResult | null> {
+    const sidecar = await readSidecar(track.uri);
+    if (sidecar) return sidecar;
     const path = buildCachePath(track.id);
     if (!forceRefresh) {
         const local = await readLocal(path);
@@ -89,10 +112,10 @@ export async function getLyrics(
     const title = normalize(track.title);
     const artist = normalize(track.artist ?? '');
     const duration = Number(track.duration ?? 0);
-    const durationSeconds = duration > 10000 ? duration / 1000 : duration;
+    const durationSeconds = Number.isFinite(duration) && duration > 0 ? duration : 0;
 
     try {
-        const response = await fetch(`${BASE_URL}/get?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}&duration=${Math.round(durationSeconds)}`);
+        const response = await fetchWithTimeout(`${BASE_URL}/get?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}&duration=${Math.round(durationSeconds)}`);
         if (response.ok) {
             const data = await response.json();
             const syncedLyrics = typeof data?.syncedLyrics === 'string' ? data.syncedLyrics : '';
@@ -115,11 +138,15 @@ export async function getLyrics(
 
     try {
         const query = encodeURIComponent([artist, title].filter(Boolean).join(' '));
-        const response = await fetch(`${BASE_URL}/search?q=${query}`);
+        const response = await fetchWithTimeout(`${BASE_URL}/search?q=${query}`);
         if (!response.ok) return null;
         const results = await response.json();
         const candidate = Array.isArray(results)
-            ? results.find((item: any) => typeof item?.syncedLyrics === 'string' && item.syncedLyrics.trim())
+            ? results.find((item: { trackName?: string; artistName?: string; duration?: number; syncedLyrics?: string }) =>
+                typeof item?.syncedLyrics === 'string' && item.syncedLyrics.trim() &&
+                typeof item.trackName === 'string' && normalize(item.trackName).toLowerCase() === title.toLowerCase() &&
+                (!artist || (typeof item.artistName === 'string' && normalize(item.artistName).toLowerCase() === artist.toLowerCase())) &&
+                (!durationSeconds || (typeof item.duration === 'number' && Math.abs(item.duration - durationSeconds) <= 5)))
             : null;
         if (!candidate) return null;
         const lines = parseLrc(candidate.syncedLyrics);

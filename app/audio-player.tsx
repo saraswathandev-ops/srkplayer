@@ -732,9 +732,9 @@ const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(nu
 
             <Modal visible={lyricsVisible} animationType="slide" onRequestClose={() => setLyricsVisible(false)}>
                 <View style={[styles.lyricsModalRoot, { backgroundColor: colors.background }]}>
-                    {activeVideo && (
+                    {(activeTrack || activeVideo) && (
                         <AudioLyricsView
-                            track={{ id: activeVideo.id, title, artist, duration: duration || activeVideo.duration }}
+                            track={{ id: String(activeTrack?.id ?? activeVideo?.id ?? ''), title, artist, duration: duration || undefined, uri: activeVideo?.uri ?? (typeof activeTrack?.url === 'string' ? activeTrack.url : undefined) }}
                             position={position}
                             onSeek={(seconds) => void seekTo(seconds)}
                             onClose={() => setLyricsVisible(false)}
