@@ -114,4 +114,11 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 - [x] Eligible local Android sources can show a sampled frame after a short dwell. One decode at a time and a 12-frame cache per source bound work. The timestamp remains available for unsupported sources, failed decodes and timestamps beyond the native decoder limit.
 - [x] TypeScript, lint, web bundling and scripted checks for local-only decoding, debounce, eviction and source changes passed.
 - [ ] Android APK validation and physical checks for chapter placement, preview images and playback performance remain pending.
-- [ ] V3-08 through V3-12 remain pending.
+
+## V3-08 implementation checklist
+
+- [x] `dcc736c` adds a queue autoplay switch, reordering for upcoming items, and automatic skip with feedback when an auto-advanced item fails to open. A manual skip action is available on playback errors.
+- [x] Filter private folder records out of the queue. Reset the playback snapshot on transition and reuse saved progress for the exact target item.
+- [x] TypeScript, lint, web bundling and scripted checks for private-folder filtering, reorder bounds, failure skips, wrapping and queue exhaustion passed.
+- [ ] Verify queue transitions, resume position and failure feedback on Android. Workflow monitoring was skipped as requested.
+- [ ] V3-09 through V3-12 remain pending.
