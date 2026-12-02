@@ -85,6 +85,8 @@ export type VideoItem = {
   isClip?: boolean;
   clipStart?: number;
   clipEnd?: number;
+  videoWidth?: number;
+  videoHeight?: number;
 };
 
 export type PlaybackProgress = {

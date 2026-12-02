@@ -1,6 +1,6 @@
 import Feather from 'react-native-vector-icons/Feather';
 import FastImage from "react-native-fast-image";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import {
   Animated,
@@ -120,13 +120,13 @@ export default function LibraryScreen() {
     }
   }, [fetchVideosPage, settledQuery, sortMode, filters]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (browserMode === "videos") void loadInitialVideos();
     return () => {
       videoRequestVersion.current++;
       videoRequestBusy.current = false;
     };
-  }, [loadInitialVideos, browserMode]);
+  }, [loadInitialVideos, browserMode]));
 
   const loadMoreVideos = useCallback(async () => {
     if (!hasMore || isLoadingMore || videoRequestBusy.current || browserMode !== "videos") return;

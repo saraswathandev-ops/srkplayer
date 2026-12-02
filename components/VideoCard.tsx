@@ -242,10 +242,14 @@ function VideoCardComponent({
   );
 
   const trailingNode = selectionMode ? defaultTrailing : (trailing ?? defaultTrailing);
+  const shortEdge = Math.min(video.videoWidth ?? 0, video.videoHeight ?? 0);
+  const resolution = !isAudio && shortEdge > 0 ? (
+    shortEdge >= 2160 ? "4K+" : shortEdge >= 1440 ? "1440p" : shortEdge >= 1080 ? "1080p" : shortEdge >= 720 ? "720p" : shortEdge >= 480 ? "480p" : `${shortEdge}p`
+  ) : null;
 
   if (grid) {
     const durationLabel = Number.isFinite(durationSeconds) && durationSeconds > 0 ? formatDuration(durationSeconds) : null;
-    const metadata = [video.size > 0 ? formatFileSize(video.size) : null, video.isClip ? "Clip" : null].filter(Boolean).join(" · ");
+    const metadata = [video.size > 0 ? formatFileSize(video.size) : null, video.isClip ? "Clip" : null, resolution].filter(Boolean).join(" · ");
     return (
       <Pressable
         accessibilityRole="button"
@@ -338,6 +342,7 @@ function VideoCardComponent({
             {video.title}
           </Text>
           <View style={styles.compactMetaRow}>
+            {resolution ? <Text style={[styles.compactMeta, { color: colors.primary }]}>{resolution}</Text> : null}
             <View style={[styles.typeBadge, { backgroundColor: isNew ? `${colors.accent}24` : `${colors.primary}24` }]}>
               <Text style={[styles.typeBadgeText, { color: isNew ? colors.accent : colors.primary }]}>
                 {resolvedTagLabel}

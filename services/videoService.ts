@@ -30,6 +30,8 @@ type VideoRow = {
   isClip: number | null;
   clipStart: number | null;
   clipEnd: number | null;
+  videoWidth?: number | null;
+  videoHeight?: number | null;
 };
 
 type VideoDraft = Omit<VideoItem, "id" | "isFavorite" | "playCount">;
@@ -219,6 +221,8 @@ function mapVideoRow(row: VideoRow): VideoItem {
     isClip: Boolean(row.isClip),
     clipStart: row.clipStart ?? undefined,
     clipEnd: row.clipEnd ?? undefined,
+    videoWidth: row.videoWidth ?? undefined,
+    videoHeight: row.videoHeight ?? undefined,
   };
 }
 
@@ -257,7 +261,7 @@ export async function getVideoById(id: string): Promise<VideoItem | null> {
     `SELECT
        id, title, path, sourceUri, sourceVideoId, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE id = ? AND isDeleted = 0`,
     [id]
@@ -277,7 +281,7 @@ export async function getVideoBySourceUri(sourceUri: string): Promise<VideoItem 
     `SELECT
        id, title, path, sourceUri, sourceVideoId, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE sourceUri = ? AND isDeleted = 0
      LIMIT 1`,
@@ -295,7 +299,7 @@ export async function getVideosByFolder(folder: string): Promise<VideoItem[]> {
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE folder = ? AND isDeleted = 0
      ORDER BY dateAdded DESC`,
@@ -303,6 +307,18 @@ export async function getVideosByFolder(folder: string): Promise<VideoItem[]> {
   );
 
   return rows.map(mapVideoRow);
+}
+
+export async function saveVideoDimensions(id: string, width: number, height: number): Promise<void> {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > 32768 || height > 32768) return;
+  const w = Math.round(width);
+  const h = Math.round(height);
+  await initDB();
+  await db.runAsync(
+    "UPDATE Videos SET videoWidth = ?, videoHeight = ? WHERE id = ? AND isDeleted = 0 AND mediaType = 'video' AND (COALESCE(videoWidth, 0) <> ? OR COALESCE(videoHeight, 0) <> ?)",
+    [w, h, id, w, h]
+  );
+  _cacheEvict(id);
 }
 
 export async function getFilteredMediaPage(options: MediaPageOptions) {
@@ -350,7 +366,7 @@ export async function getVideos(limit = 20, offset = 0, mediaType?: MediaType, s
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0
        ${mediaType ? 'AND mediaType = ?' : ''}
@@ -373,7 +389,7 @@ export async function getRecentVideosPaged(limit = 10, offset = 0) {
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0 AND playCount > 0
      ORDER BY watchedAt DESC, rowid DESC
@@ -389,7 +405,7 @@ export async function getContinueWatchingVideosPaged(limit = 10, offset = 0) {
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0
        AND lastPosition >= 3
@@ -407,7 +423,7 @@ export async function getFavoriteVideosPaged(limit = 20, offset = 0) {
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0 AND isFavorite = 1
      ORDER BY dateAdded DESC, rowid DESC
@@ -476,7 +492,7 @@ export async function searchStoredVideos(query: string, limit = 50, offset = 0, 
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0
        AND (
@@ -499,7 +515,7 @@ export async function getMostPlayedVideosPaged(limit = 20, offset = 0) {
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0 AND playCount > 0
      ORDER BY playCount DESC, title COLLATE NOCASE ASC

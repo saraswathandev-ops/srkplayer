@@ -83,7 +83,7 @@ import {
 import {
   MIN_RESUME_POSITION_SECONDS,
 } from "@/services/playbackProgressService";
-import { getVideosByFolder } from "@/services/videoService";
+import { getVideosByFolder, saveVideoDimensions } from "@/services/videoService";
 import { cancelVideoToAudioConversion, convertVideoToAudio, type AudioConversionFormat } from "@/services/videoAudioConversion";
 
 const L = log('VideoPlayer');
@@ -3439,6 +3439,9 @@ const displayedPosition = seekPreviewPosition ?? position;
                       height > 0
                     ) {
                       setVideoNaturalSize({ width, height });
+                      if (videoId && !isAudioMode && (video?.videoWidth !== width || video?.videoHeight !== height)) {
+                        void saveVideoDimensions(videoId, width, height).catch(error => console.warn("Video metadata save failed", error));
+                      }
                       // Auto-stretch landscape videos for full-screen cinematic playback
                       if (width > height) {
                         setContentFitMode("cover");
