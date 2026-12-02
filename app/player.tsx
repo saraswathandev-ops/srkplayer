@@ -17,6 +17,7 @@ import ReAnimated, {
 import { useNavigation, useRoute } from "@react-navigation/native";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
   AppState,
@@ -640,6 +641,24 @@ export default function PlayerScreen() {
   const prevBrightnessPercentRef = useRef(0);
   const nightModeRef = useRef(false);
   const isScrubbingRef = useRef(false);
+  const [timelineScrubbing, setTimelineScrubbing] = useState(false);
+  const [screenReaderEnabled, setScreenReaderEnabled] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    let current = true;
+    let receivedChange = false;
+    const subscription = AccessibilityInfo.addEventListener("screenReaderChanged", enabled => {
+      receivedChange = true;
+      setScreenReaderEnabled(enabled);
+    });
+    void AccessibilityInfo.isScreenReaderEnabled().then(enabled => {
+      if (current && !receivedChange) setScreenReaderEnabled(enabled);
+    }).catch(() => undefined);
+    return () => {
+      current = false;
+      subscription.remove();
+    };
+  }, []);
   const brightnessSavedRef = useRef(false);
   const brightnessRestoredRef = useRef(false);
   const brightnessLifecycleRef = useRef({
@@ -1678,7 +1697,7 @@ export default function PlayerScreen() {
   }, []);
   const { controlsVisible, setControlsVisible, hideAllControls, scheduleHideControls } = usePlaybackControls({
     isPlaying,
-    holdVisible: isLocked || Boolean(resumePrompt) || utilityRailExpanded ||
+    holdVisible: !isPlaying || isLocked || screenReaderEnabled || timelineScrubbing || Boolean(resumePrompt) || utilityRailExpanded ||
       quickActionsExpanded || propertiesPanelVisible || trimPanelVisible || Boolean(activeTrackSheet) || subtitleSheetVisible,
     timeout: CONTROL_TIMEOUT,
     onHide: closeControlPanels,
@@ -1824,6 +1843,7 @@ export default function PlayerScreen() {
 
   const handleScrubbingChange = useCallback((isScrubbing: boolean) => {
     isScrubbingRef.current = isScrubbing;
+    setTimelineScrubbing(isScrubbing);
     if (isScrubbing) {
       gestureRef.current.mode = null;
       clearSeekPreview();
@@ -2943,7 +2963,7 @@ export default function PlayerScreen() {
   ]);
 
   const playerGesture = usePlayerGestures({
-    enabled: !isScrubbingRef.current,
+    enabled: !timelineScrubbing,
     locked: isLocked,
     isAudioMode,
     viewportWidth: effectiveViewportWidth,
@@ -4130,6 +4150,7 @@ const displayedPosition = seekPreviewPosition ?? position;
         nightMode={nightMode}
         orientationMode={effectiveOrientationMode}
         decoderMode={actualDecoderLabel}
+        resolutionLabel={videoNaturalSize ? `${videoNaturalSize.width} × ${videoNaturalSize.height}` : undefined}
         volumeBoost={volumeBoost}
         audioTrackLabel={audioTrackLabel}
         onToggleMute={handleToggleMute}

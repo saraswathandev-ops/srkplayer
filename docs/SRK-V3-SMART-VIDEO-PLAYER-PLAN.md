@@ -70,4 +70,11 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 - [x] `70684b6` routes seeks through the shim, clears pending work when the media changes, and gives each mounted source and decoder generation its own guarded surface. A newly mounted player owns its own native ref and replaces the previous shared session.
 - [x] Local TypeScript, lint, web bundling and focused session ownership checks passed.
 - [ ] Validate the exact head with the Android APK workflow and verify on-device seek, resume, decoder fallback and audio handoff. Physical V2 release acceptance remains pending. V3 development started from the committed V2 base as requested.
-- [ ] V3-02 through V3-12 remain pending.
+
+## V3-02 implementation checklist
+
+- [x] `7ab5769` adds video dimensions and actual decoder metadata to the header. The settings sheet opens at the bottom in portrait and at the side in landscape. Transport uses available actions to size its layout, and hidden controls leave the accessibility tree.
+- [x] Keep controls visible while paused, while a screen reader is active, and during timeline scrubbing. Add an accessibility unlock action and honor reduced motion for overlay transitions.
+- [x] Local TypeScript, lint and web bundling passed.
+- [ ] Validate the exact Android build and test 320, 360 and 412dp layouts, landscape insets, font scaling, contrast and TalkBack on device.
+- [ ] V3-03 through V3-12 remain pending.
