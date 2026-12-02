@@ -141,15 +141,12 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
 
     const pan = Gesture.Pan()
       .enabled(enabled && !locked)
+      .hitSlop({ left: -SYSTEM_EDGE_GUTTER, right: -SYSTEM_EDGE_GUTTER, bottom: -SYSTEM_EDGE_GUTTER })
       .minDistance(activationDistance)
       .maxPointers(1)
       .runOnJS(true)
-      .onTouchesDown((event, manager) => {
-        const touch = event.changedTouches[0];
-        if (!canPan() || event.numberOfTouches > 1 || (touch && isSystemEdge(touch.x, touch.y))) {
-          finishPan(false);
-          manager.fail();
-        }
+      .onTouchesDown(event => {
+        if (event.numberOfTouches > 1) finishPan(false);
       })
       .onBegin((event) => {
         if (!canPan() || isSystemEdge(event.x, event.y)) return;
