@@ -11,7 +11,7 @@ import Video, { type ReactVideoProps } from "react-native-video";
 
 import { createPlaybackCommands, createVlcCommands, type PlaybackCommands, type PlaybackEngine } from "@/features/playback/engines/playbackCommands";
 
-export type VideoSurfaceRef = PlaybackCommands;
+export type VideoSurfaceRef = PlaybackCommands & { enterPictureInPicture?: () => Promise<void> };
 
 type AudioTracks = Parameters<NonNullable<ReactVideoProps["onAudioTracks"]>>[0]["audioTracks"];
 export type VideoChapter = { index: number; title?: string | null; startMs: number };
@@ -84,7 +84,14 @@ const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function Vid
         const tag = findNodeHandle(vlcRef.current);
         if (tag !== null) UIManager.dispatchViewManagerCommand(tag, "seek", [milliseconds]);
       })
-    : createPlaybackCommands(seconds => { media3Ref.current?.seek(seconds); }),
+    : {
+        ...createPlaybackCommands(seconds => { media3Ref.current?.seek(seconds); }),
+        enterPictureInPicture: async () => {
+          const surface = media3Ref.current;
+          if (!surface) throw new Error("Video surface unavailable");
+          await surface.enterPictureInPicture();
+        },
+      },
   [useVlc]);
 
   if (!useVlc || !NativeVlc) return <Video {...props} ref={media3Ref} />;

@@ -3,7 +3,7 @@ import { AppState } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
 import { anchorVideoPinch, boundVideoZoom, type VideoZoomTransform } from "@/features/playback/videoZoom";
 
-type GestureMode = "volume" | "brightness" | "seek" | "zoom";
+type GestureMode = "volume" | "brightness" | "seek" | "zoom" | "minimize";
 type PanMode = Exclude<GestureMode, "zoom">;
 type PanState = {
   mode: PanMode | "ignored" | null;
@@ -14,6 +14,7 @@ type PanState = {
 };
 
 const SYSTEM_EDGE_GUTTER = 16;
+const MINIMIZE_DISTANCE = 72;
 
 type PlayerGestureSettings = {
   swipeBrightness?: boolean;
@@ -53,6 +54,7 @@ type UsePlayerGesturesOptions = {
   onZoomEnd: () => void;
   onModeChange?: (mode: GestureMode | null) => void;
   onHoldSpeedChange?: (active: boolean) => void;
+  onMinimize?: () => void;
 };
 
 function clamp(value: number, min: number, max: number) {
@@ -133,7 +135,7 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
       };
     };
 
-    const finishPan = (commit: boolean, translationX = 0) => {
+    const finishPan = (commit: boolean, translationX = 0, translationY = 0) => {
       const state = panState;
       panState = null;
       if (!state?.mode || state.mode === "ignored") return;
@@ -145,7 +147,9 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
         } else {
           current.onSeekCancel?.();
         }
-      }
+      } else if (state.mode === "minimize" && commit &&
+          translationY >= MINIMIZE_DISTANCE && translationY >= Math.abs(translationX) * 1.5 &&
+          current.getZoomTransform().scale === 1) current.onMinimize?.();
       current.onModeChange?.(null);
     };
 
@@ -192,6 +196,10 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
               state.mode = "brightness";
             } else if (state.startX >= viewportWidth - zone && current.settings.swipeVolume !== false) {
               state.mode = "volume";
+            } else if (!isAudioMode && event.translationY > 0 &&
+                state.startX > zone && state.startX < viewportWidth - zone &&
+                current.onMinimize && current.getZoomTransform().scale === 1) {
+              state.mode = "minimize";
             } else {
               state.mode = "ignored";
             }
@@ -223,7 +231,7 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
           current.onSeekPreview?.(target.position, target.direction);
         }
       })
-      .onFinalize((event, success) => finishPan(success && canPan(), event.translationX));
+      .onFinalize((event, success) => finishPan(success && canPan(), event.translationX, event.translationY));
 
     const pinch = Gesture.Pinch()
       .enabled(enabled && !locked && !isAudioMode)

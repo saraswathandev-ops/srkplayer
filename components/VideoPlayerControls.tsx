@@ -88,6 +88,8 @@ type Props = {
   onCycleVolumeBoost?: () => void;
   onCycleAudioTrack?: () => void;
   onOpenSubtitles?: () => void;
+  onPictureInPicture?: () => void;
+  pictureInPictureUnavailable?: string;
   onTrimAction?: () => void;
   onConvertAudioAction?: () => void;
   onScreenshot: () => void;
@@ -154,6 +156,8 @@ export function VideoPlayerControls({
   onCycleVolumeBoost,
   onCycleAudioTrack,
   onOpenSubtitles,
+  onPictureInPicture,
+  pictureInPictureUnavailable,
   onTrimAction,
   onConvertAudioAction,
   onScreenshot,
@@ -414,6 +418,16 @@ export function VideoPlayerControls({
         key: "screen-fit", title: "Screen fit", value: fitLabel,
         onPress: () => triggerAction(onToggleContentFit),
       });
+      if (onPictureInPicture || pictureInPictureUnavailable) {
+        add("Display", {
+          key: "picture-in-picture",
+          title: "Picture-in-picture",
+          value: pictureInPictureUnavailable,
+          disabled: !onPictureInPicture,
+          icon: <MaterialCommunityIcons name="picture-in-picture-bottom-right-outline" size={19} color="#fff" />,
+          onPress: () => triggerAction(onPictureInPicture),
+        });
+      }
       add("Display", {
         key: "orientation",
         title: "Orientation",
@@ -531,7 +545,7 @@ export function VideoPlayerControls({
     audioTrackLabel, backgroundPlay, capabilities, decoderMode, fitLabel, forcedAspectRatio, isAudioMode, isMuted, loopIcon,
     loopLabel, loopMode, nightMode, orientationLabel, sleepTimerRemaining, speed, trimLabel, volumeBoost,
     zoomLabel, onConvertAudioAction, onCycleAudioTrack, onCycleDecoderMode, onCycleOrientation,
-    onCycleVolumeBoost, onOpenSleepTimer, onOpenSubtitles, onScreenshot, onSetAspectRatio,
+    onCycleVolumeBoost, onOpenSleepTimer, onOpenSubtitles, onPictureInPicture, onScreenshot, onSetAspectRatio, pictureInPictureUnavailable,
     onSpeedChange, onToggleBackgroundPlay, onToggleContentFit, onToggleLoop, onToggleMute, onToggleNightMode,
     onToggleProperties, onToggleQuickActions, onTrimAction, onZoomAction, triggerAction,
   ]);

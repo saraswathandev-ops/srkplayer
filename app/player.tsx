@@ -44,6 +44,7 @@ import { usePlayerGestures } from "@/hooks/usePlayerGestures";
 import { usePlaybackSessionGuard } from "@/features/playback/hooks/usePlaybackSessionGuard";
 import { usePlaybackControls } from "@/features/playback/hooks/usePlaybackControls";
 import { usePlaybackTaps, type PlaybackTapZone } from "@/features/playback/hooks/usePlaybackTaps";
+import { useVideoPictureInPicture } from "@/features/playback/hooks/useVideoPictureInPicture";
 import { getVideoFrame, RESET_VIDEO_ZOOM, type VideoFitMode, type VideoZoomTransform } from "@/features/playback/videoZoom";
 import { usePlaybackRecovery } from "@/features/playback/hooks/usePlaybackRecovery";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -583,6 +584,7 @@ export default function PlayerScreen() {
   const [validatedPlaybackUri, setValidatedPlaybackUri] = useState<string | null>(null);
   const [playbackStartupError, setPlaybackStartupError] = useState<string | null>(null);
   const [isBuffering, setIsBuffering] = useState(false);
+  const [pipReadySession, setPipReadySession] = useState<string | null>(null);
   const [storedVideo, setStoredVideo] = useState<VideoItem | null>(null);
   const [resumeCheckPending, setResumeCheckPending] = useState(false);
   const [resumePrompt, setResumePrompt] = useState<{
@@ -1434,6 +1436,35 @@ export default function PlayerScreen() {
     };
   }, [resumePrompt]);
 
+  const pipAndroidAvailable = Platform.OS === "android" && Number(Platform.Version) >= 26;
+  const pipReady = pipAndroidAvailable && !isAudioMode && !useLibVlc &&
+    pipReadySession === trackSheetSession && Boolean(validatedPlaybackUri) && !playbackStartupError;
+  const pip = useVideoPictureInPicture({
+    session: trackSheetSession,
+    canEnter: pipReady && !isLocked && !backgroundHandoffRef.current?.active,
+    playing: isPlaying,
+    buffering: isBuffering,
+    prepare: async () => {
+      closeControlPanels();
+      await PlayerManager.playVideo();
+    },
+    enter: async () => {
+      const surface = videoRef.current;
+      if (!surface?.enterPictureInPicture || !isCurrentPlaybackSession()) throw new Error("Picture-in-picture unavailable");
+      await surface.enterPictureInPicture();
+    },
+    onRestore: playing => {
+      if (player) {
+        if (playing) player.play();
+        else player.pause();
+      }
+      setIsPlaying(playing);
+      setControlsVisible(true);
+    },
+    onUnavailable: () => showHud("seek", "Picture-in-picture unavailable. Check Android settings.", 0.1),
+  });
+  const ownsPictureInPictureBackground = pip.ownsBackground;
+
   useEffect(() => {
     if (!player) return;
     if (!videoId) return;
@@ -1463,6 +1494,8 @@ export default function PlayerScreen() {
             getPlayableDuration(video, sourceDuration || player.duration || duration || video?.duration || 0)
           );
         }
+
+        if (ownsPictureInPictureBackground(trackSheetSession)) return;
 
         if (settings.backgroundPlay && playbackUri && player.playing && isTrackPlayerAvailable && !backgroundHandoffRef.current?.active) {
           try {
@@ -1549,6 +1582,8 @@ export default function PlayerScreen() {
     duration,
     clearReleasedPlayer,
     videoQueue,
+    ownsPictureInPictureBackground,
+    trackSheetSession,
   ]);
 
   // Brightness overrides belong to this player session only. The generation
@@ -2924,7 +2959,7 @@ export default function PlayerScreen() {
 
   const playerGesture = usePlayerGestures({
     sessionKey: JSON.stringify([trackSheetSession, contentFitMode, forcedAspectRatio]),
-    enabled: !timelineScrubbing,
+    enabled: !timelineScrubbing && !pip.engaged,
     locked: isLocked,
     isAudioMode,
     viewportWidth: effectiveViewportWidth,
@@ -2963,6 +2998,7 @@ export default function PlayerScreen() {
     getZoomTransform: () => zoomTransformRef.current,
     onZoomChange: updateZoomTransform,
     onZoomEnd: () => setZoomScale(zoomTransformRef.current.scale),
+    onMinimize: pipReady ? () => void pip.enter() : undefined,
     onModeChange: (mode) => {
       if (gestureBarHideRef.current) {
         clearTimeout(gestureBarHideRef.current);
@@ -3261,7 +3297,14 @@ const displayedPosition = seekPreviewPosition ?? position;
               bufferConfig={VIDEO_BUFFER_CONFIG}
               onBuffer={({ isBuffering }) => {
                 if (!isCurrentPlaybackSession()) return;
+                pip.onBuffering(isBuffering);
                 setIsBuffering(isBuffering);
+              }}
+              onPictureInPictureStatusChanged={({ isActive }) => {
+                if (isCurrentPlaybackSession()) pip.onStatus(isActive);
+              }}
+              onPlaybackStateChanged={({ isPlaying: nativePlaying }) => {
+                if (isCurrentPlaybackSession()) pip.onPlaying(nativePlaying);
               }}
               onLoadStart={() => {
                 if (!isCurrentPlaybackSession()) return;
@@ -3270,6 +3313,7 @@ const displayedPosition = seekPreviewPosition ?? position;
               }}
               onReadyForDisplay={() => {
                 if (!isCurrentPlaybackSession()) return;
+                if (!useLibVlc) setPipReadySession(trackSheetSession);
                 setIsBuffering(false);
               }}
               onProgress={(data) => {
@@ -4214,6 +4258,8 @@ const displayedPosition = seekPreviewPosition ?? position;
         onCycleVolumeBoost={handleCycleVolumeBoost}
         onCycleAudioTrack={validatedPlaybackUri ? () => openTrackSheet("audio") : undefined}
         capabilities={capabilities}
+        onPictureInPicture={pipReady ? () => void pip.enter() : undefined}
+        pictureInPictureUnavailable={!pipAndroidAvailable ? "Requires Android 8 or later" : useLibVlc ? "Available with the Media3 engine" : !pipReady ? "Available once the video is ready" : undefined}
         onOpenSubtitles={!capabilities.subtitles ? () => openTrackSheet("subtitles") : undefined}
         onTrimAction={!isAudioMode ? handleOpenTrimPanel : undefined}
         onConvertAudioAction={!isAudioMode ? handleOpenAudioConversion : undefined}
@@ -4227,6 +4273,7 @@ const displayedPosition = seekPreviewPosition ?? position;
         title={video.title}
         visible={
           controlsVisible &&
+          !pip.engaged &&
           !isPreparingPlayback &&
           !playbackStartupError &&
           !(gestureHud?.mode === 'volume' || gestureHud?.mode === 'brightness')
