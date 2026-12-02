@@ -147,7 +147,7 @@ export type PlayerSettings = {
   invertVerticalSwipe?: boolean;
   loopMode: "none" | "one" | "all";
   speed: number;
-  videoSizeMode: "fit" | "expand" | "stretch";
+  videoSizeMode: "fit" | "expand" | "stretch" | "original";
   tabBarLabels: "always" | "active" | "never";
 };
 

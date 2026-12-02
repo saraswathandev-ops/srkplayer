@@ -36,7 +36,7 @@ type Props = {
   speed: number;
   isMuted: boolean;
   loopMode: "none" | "one" | "all";
-  contentFitMode: "contain" | "cover" | "fill";
+  contentFitMode: "contain" | "cover" | "fill" | "original";
   utilityRailExpanded: boolean;
   quickActionsExpanded: boolean;
   isLocked: boolean;
@@ -67,6 +67,7 @@ type Props = {
   onMarkAbEnd?: () => void;
   onClearAb?: () => void;
   onToggleContentFit: () => void;
+  fitLabel?: string;
   onToggleUtilityRail: () => void;
   onToggleQuickActions: () => void;
   onToggleProperties: () => void;
@@ -128,6 +129,7 @@ export function VideoPlayerControls({
   abStart, abEnd, onMarkAbStart, onMarkAbEnd, onClearAb,
   onOpenChapters, chapterLabel,
   onToggleContentFit,
+  fitLabel,
   onToggleUtilityRail,
   onToggleQuickActions,
   onToggleProperties,
@@ -787,7 +789,7 @@ export function VideoPlayerControls({
               {!isAudioMode ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Change screen fit"
+                  accessibilityLabel={fitLabel ? `Screen fit, ${fitLabel}. Change screen fit` : "Change screen fit"}
                   onPress={() => triggerAction(onToggleContentFit)}
                   style={({ pressed }) => [styles.iconBtn, pressed && styles.iconBtnPressed]}
                 >

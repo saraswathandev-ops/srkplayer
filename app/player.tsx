@@ -25,6 +25,7 @@ import {
   BackHandler,
   FlatList,
   useWindowDimensions,
+  PixelRatio,
   Platform,
   Pressable,
   ScrollView,
@@ -33,6 +34,7 @@ import {
   Text,
   TextInput,
   View,
+  type ViewStyle,
 } from "react-native";
 
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -42,6 +44,7 @@ import { usePlayerGestures } from "@/hooks/usePlayerGestures";
 import { usePlaybackSessionGuard } from "@/features/playback/hooks/usePlaybackSessionGuard";
 import { usePlaybackControls } from "@/features/playback/hooks/usePlaybackControls";
 import { usePlaybackTaps, type PlaybackTapZone } from "@/features/playback/hooks/usePlaybackTaps";
+import { getVideoFrame, RESET_VIDEO_ZOOM, type VideoFitMode, type VideoZoomTransform } from "@/features/playback/videoZoom";
 import { usePlaybackRecovery } from "@/features/playback/hooks/usePlaybackRecovery";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import TrackPlayer, { Capability, Event, State } from "react-native-track-player";
@@ -97,8 +100,6 @@ const SCREENSHOT_PREVIEW_TIMEOUT = 3000;
 const DOUBLE_TAP_EDGE_RATIO = 0.32;
 const GESTURE_ACTIVATION_DISTANCE = 12;
 const VERTICAL_GESTURE_SENSITIVITY_PX = 260;
-const MIN_PINCH_SCALE = 1;
-const MAX_PINCH_SCALE = 3;
 const QUEUE_ITEM_LAYOUT_HEIGHT = 76;
 const UP_NEXT_SEPARATOR_HEIGHT = 8;
 const UP_NEXT_PAGE_SIZE = 10;
@@ -113,7 +114,6 @@ const VIDEO_BUFFER_CONFIG = {
 const VIDEO_RELOAD_LOOP_WINDOW_MS = 2500;
 const VIDEO_RELOAD_LOOP_THRESHOLD = 3;
 
-type ContentFitMode = "contain" | "cover" | "fill";
 type GestureMode = "volume" | "brightness" | "seek" | "zoom";
 type VideoNaturalSize = { width: number; height: number };
 type DecoderMode = "hwPlus" | "hw" | "sw";
@@ -209,19 +209,6 @@ function applyGestureCurve(value: number, exponent = 1.08) {
   return Math.sign(safeValue) * Math.pow(Math.abs(safeValue), exponent);
 }
 
-function getTouchDistance(
-  touches?: ReadonlyArray<{ pageX: number; pageY: number } | null>
-) {
-  if (!touches || touches.length < 2) return 0;
-  const firstTouch = touches[0];
-  const secondTouch = touches[1];
-  if (!firstTouch || !secondTouch) return 0;
-  return Math.hypot(
-    secondTouch.pageX - firstTouch.pageX,
-    secondTouch.pageY - firstTouch.pageY
-  );
-}
-
 // Returns a delta value (positive = up = increase) for relative gesture control
 function resolveVerticalGestureDelta(options: {
   dy: number;
@@ -273,21 +260,24 @@ function formatFileSize(size: number) {
   return `${value >= 10 || unitIndex === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`;
 }
 
-function fitFromSetting(mode: "fit" | "expand" | "stretch"): ContentFitMode {
+const FIT_MODES = ["contain", "cover", "original", "fill"] as const;
+const FIT_LABELS: Record<VideoFitMode, string> = {
+  contain: "Fit",
+  cover: "Fill screen",
+  original: "Original size",
+  fill: "Stretch",
+};
+
+function fitFromSetting(mode: typeof settingsFitModes[number]): VideoFitMode {
   if (mode === "expand") return "cover";
   if (mode === "stretch") return "fill";
-  return "contain";
+  return mode === "original" ? "original" : "contain";
 }
 
-function initialPlayerFitFromSetting(mode: "fit" | "expand" | "stretch"): ContentFitMode {
-  const savedMode = fitFromSetting(mode);
-  return savedMode === "contain" ? "cover" : savedMode;
-}
+const settingsFitModes = ["fit", "expand", "original", "stretch"] as const;
 
-function settingFromFit(mode: ContentFitMode) {
-  if (mode === "cover") return "expand" as const;
-  if (mode === "fill") return "stretch" as const;
-  return "fit" as const;
+function settingFromFit(mode: VideoFitMode) {
+  return settingsFitModes[FIT_MODES.indexOf(mode)];
 }
 
 function parseAspectRatio(ratio: string | null) {
@@ -506,10 +496,26 @@ export default function PlayerScreen() {
   const [brightnessLevel, setBrightnessLevel] = useState(0.5);
   const [isMuted, setIsMuted] = useState(clamp01(settings.defaultVolume) <= 0.001);
   const [loopMode, setLoopMode] = useState<"none" | "one" | "all">(settings.loopMode);
-  const [contentFitMode, setContentFitMode] = useState<ContentFitMode>(
-    initialPlayerFitFromSetting(settings.videoSizeMode)
+  const [contentFitMode, setContentFitMode] = useState<VideoFitMode>(
+    fitFromSetting(settings.videoSizeMode)
   );
-  const [zoomScale, setZoomScale] = useState(MIN_PINCH_SCALE);
+  const [zoomScale, setZoomScale] = useState(1);
+  const zoomTransform = useSharedValue(RESET_VIDEO_ZOOM);
+  const zoomTransformRef = useRef(RESET_VIDEO_ZOOM);
+  const zoomStyle = useAnimatedStyle((): ViewStyle => {
+    const { x, y, scale } = zoomTransform.value;
+    return { transform: [{ translateX: x }, { translateY: y }, { scale }] };
+  });
+  const updateZoomTransform = useCallback((next: VideoZoomTransform) => {
+    const previous = zoomTransformRef.current;
+    if (next.scale === previous.scale && next.x === previous.x && next.y === previous.y) return;
+    zoomTransformRef.current = next;
+    zoomTransform.value = next;
+  }, [zoomTransform]);
+  const resetZoom = useCallback(() => {
+    updateZoomTransform(RESET_VIDEO_ZOOM);
+    setZoomScale(1);
+  }, [updateZoomTransform]);
   const [utilityRailExpanded, setUtilityRailExpanded] = useState(false);
   const [quickActionsExpanded, setQuickActionsExpanded] = useState(false);
   const [propertiesPanelVisible, setPropertiesPanelVisible] = useState(false);
@@ -685,7 +691,6 @@ export default function PlayerScreen() {
     startVolume: 1,
     startBrightness: 0.5,
   });
-  const pinchGestureRef = useRef({ active: false, startDistance: 0, startScale: MIN_PINCH_SCALE, hasChanged: false });
   nightModeRef.current = nightMode;
   const videoWrapperProps = Platform.OS === "web" ? {} : { pointerEvents: "none" as const };
 
@@ -917,21 +922,19 @@ export default function PlayerScreen() {
       }
     }
   };
-  const decoderViewType = Platform.OS === "android" ? (decoderMode === "hw" ? ViewType.TEXTURE : ViewType.SURFACE) : undefined;
+  const decoderViewType = Platform.OS === "android" ? ViewType.TEXTURE : undefined;
   currentIndexRef.current = currentIndex;
   videoQueueRef.current = videoQueue;
-  const videoFrameStyle = useMemo(() => {
-    if (isAudioMode || contentFitMode === "cover" || contentFitMode === "fill" || !activeAspectRatio || viewport.width <= 0 || viewport.height <= 0) {
-      return StyleSheet.absoluteFillObject;
-    }
-    const viewportRatio = viewport.width / viewport.height;
-    if (viewportRatio > activeAspectRatio) {
-      const height = viewport.height;
-      return { width: height * activeAspectRatio, height };
-    }
-    const width = viewport.width;
-    return { width, height: width / activeAspectRatio };
-  }, [activeAspectRatio, contentFitMode, isAudioMode, viewport.height, viewport.width]);
+  const videoFrame = getVideoFrame(
+    { width: effectiveViewportWidth, height: effectiveViewportHeight },
+    contentFitMode,
+    isAudioMode ? null : activeAspectRatio,
+    videoNaturalSize ? videoNaturalSize.height / PixelRatio.get() : undefined,
+  );
+  useLayoutEffect(resetZoom, [
+    resetZoom, videoId, playbackUri, contentFitMode, forcedAspectRatio, videoFrame.width, videoFrame.height,
+    effectiveViewportWidth, effectiveViewportHeight,
+  ]);
 
   useEffect(() => {
     if (!video || !isAudioMode) return;
@@ -1000,11 +1003,10 @@ export default function PlayerScreen() {
   }, [settings.loopMode]);
 
   useEffect(() => {
-    setContentFitMode(initialPlayerFitFromSetting(settings.videoSizeMode));
+    setContentFitMode(fitFromSetting(settings.videoSizeMode));
   }, [settings.videoSizeMode]);
 
   useEffect(() => {
-    setZoomScale(MIN_PINCH_SCALE);
     setVideoNaturalSize(null);
     setSubtitleTracks([]);
     setChapterMetadata(null);
@@ -1024,12 +1026,6 @@ export default function PlayerScreen() {
     setResumeCheckPending(Boolean(videoId && settings.rememberPosition));
     hasRestoredPosition.current = false;
     lastSavedPosition.current = 0;
-    pinchGestureRef.current = {
-      active: false,
-      startDistance: 0,
-      startScale: MIN_PINCH_SCALE,
-      hasChanged: false,
-    };
   }, [settings.rememberPosition, updateAbRepeat, videoId]);
 
   useEffect(() => {
@@ -2001,56 +1997,21 @@ export default function PlayerScreen() {
       return;
     }
 
-    const nextMode: ContentFitMode =
-      contentFitMode === "contain"
-        ? "cover"
-        : contentFitMode === "cover"
-          ? "fill"
-          : "contain";
-
+    const nextMode = FIT_MODES[(FIT_MODES.indexOf(contentFitMode) + 1) % FIT_MODES.length];
     setContentFitMode(nextMode);
     void updateSettings({ videoSizeMode: settingFromFit(nextMode) });
-    showHud(
-      "seek",
-      nextMode === "contain"
-        ? "Fit mode"
-        : nextMode === "cover"
-          ? "Expand mode"
-          : "Stretch mode",
-      nextMode === "contain" ? 0.33 : nextMode === "cover" ? 0.66 : 1
-    );
+    showHud("seek", FIT_LABELS[nextMode], 0.5);
   }, [contentFitMode, isAudioMode, showHud, updateSettings]);
 
-  const handleSetZoomScale = useCallback(
-    (nextScale: number) => {
-      if (isAudioMode) return;
-      const clampedScale = clamp(nextScale, MIN_PINCH_SCALE, MAX_PINCH_SCALE);
-      setZoomScale(clampedScale);
-      showHud(
-        "zoom",
-        clampedScale <= MIN_PINCH_SCALE + 0.01
-          ? "Zoom reset"
-          : `Zoom ${clampedScale.toFixed(2)}x`,
-        (clampedScale - MIN_PINCH_SCALE) /
-        (MAX_PINCH_SCALE - MIN_PINCH_SCALE)
-      );
-    },
-    [isAudioMode, showHud]
-  );
-
   const handleZoomAction = useCallback(() => {
-    if (isAudioMode) {
-      showHud("seek", "Audio mode", 0.2);
-      return;
-    }
-
-    if (zoomScale > MIN_PINCH_SCALE + 0.01) {
-      handleSetZoomScale(MIN_PINCH_SCALE);
+    if (zoomTransformRef.current.scale > 1) {
+      resetZoom();
+      showHud("zoom", "Zoom reset", 0);
       return;
     }
 
     showHud("zoom", "Pinch with two fingers to zoom", 0.12);
-  }, [handleSetZoomScale, isAudioMode, showHud, zoomScale]);
+  }, [resetZoom, showHud]);
 
   const handleToggleUtilityRail = useCallback(() => {
     if (isLocked) return;
@@ -2846,7 +2807,7 @@ export default function PlayerScreen() {
   ]);
 
   const playerGesture = usePlayerGestures({
-    sessionKey: trackSheetSession,
+    sessionKey: JSON.stringify([trackSheetSession, contentFitMode, forcedAspectRatio]),
     enabled: !timelineScrubbing,
     locked: isLocked,
     isAudioMode,
@@ -2856,9 +2817,8 @@ export default function PlayerScreen() {
     position: seekPreviewPosition ?? position,
     volume,
     brightness: brightnessLevel,
-    zoomScale,
-    minZoom: MIN_PINCH_SCALE,
-    maxZoom: MAX_PINCH_SCALE,
+    frameWidth: videoFrame.width,
+    frameHeight: videoFrame.height,
     activationDistance: GESTURE_ACTIVATION_DISTANCE,
     edgeRatio: DOUBLE_TAP_EDGE_RATIO,
     verticalSensitivityPx: VERTICAL_GESTURE_SENSITIVITY_PX,
@@ -2884,7 +2844,9 @@ export default function PlayerScreen() {
     },
     onVolumeChange: handleSetVolume,
     onBrightnessChange: handleSetBrightness,
-    onZoomChange: handleSetZoomScale,
+    getZoomTransform: () => zoomTransformRef.current,
+    onZoomChange: updateZoomTransform,
+    onZoomEnd: () => setZoomScale(zoomTransformRef.current.scale),
     onModeChange: (mode) => {
       if (gestureBarHideRef.current) {
         clearTimeout(gestureBarHideRef.current);
@@ -3069,7 +3031,7 @@ const displayedPosition = seekPreviewPosition ?? position;
       ? ["Audio mode"]
       : [
         video.isClip ? "Saved clip" : "Full source",
-        zoomScale > MIN_PINCH_SCALE + 0.01
+        zoomScale > 1
           ? `Zoom ${zoomScale.toFixed(2)}x`
           : "Pinch zoom ready",
         contentFitMode === "contain"
@@ -3131,15 +3093,7 @@ const displayedPosition = seekPreviewPosition ?? position;
             ]}
             {...videoWrapperProps}
           >
-          <View
-            style={[
-              styles.videoFrame,
-              videoFrameStyle,
-              zoomScale > MIN_PINCH_SCALE + 0.001
-                ? { transform: [{ scale: zoomScale }] }
-                : null,
-            ]}
-          >
+          <ReAnimated.View style={[styles.videoFrame, videoFrame, zoomStyle]}>
             {videoSource ? <VideoSurface
               key={trackSheetSession}
               engine={useLibVlc ? "libvlc" : "media3"}
@@ -3164,7 +3118,7 @@ const displayedPosition = seekPreviewPosition ?? position;
                 StyleSheet.absoluteFill,
                 isAudioMode ? styles.hiddenMediaView : null,
               ]}
-              resizeMode={contentFitMode === "cover" ? "cover" : contentFitMode === "fill" ? "stretch" : "contain"}
+              resizeMode={contentFitMode === "cover" ? "cover" : contentFitMode === "fill" || forcedAspectRatio ? "stretch" : "contain"}
               controls={false}
               fullscreen={false}
               paused={
@@ -3362,10 +3316,6 @@ const displayedPosition = seekPreviewPosition ?? position;
                       if (videoId && !isAudioMode && (video?.videoWidth !== width || video?.videoHeight !== height)) {
                         void saveVideoDimensions(videoId, width, height).catch(error => console.warn("Video metadata save failed", error));
                       }
-                      // Auto-stretch landscape videos for full-screen cinematic playback
-                      if (width > height) {
-                        setContentFitMode("cover");
-                      }
                     }
                   }
                 } catch (e) {
@@ -3384,7 +3334,7 @@ const displayedPosition = seekPreviewPosition ?? position;
                 );
               }}
             /> : null}
-          </View>
+          </ReAnimated.View>
           {/* Native device brightness handles dimming entirely */}
         </View>
         {isAudioMode ? (
@@ -4060,6 +4010,7 @@ const displayedPosition = seekPreviewPosition ?? position;
         onMarkAbEnd={abSupported && currentAb ? () => markAbPoint("b") : undefined}
         onClearAb={currentAb ? () => updateAbRepeat(null) : undefined}
         onToggleContentFit={handleToggleContentFit}
+        fitLabel={FIT_LABELS[contentFitMode]}
         onToggleUtilityRail={handleToggleUtilityRail}
         onToggleQuickActions={handleToggleQuickActions}
         onToggleProperties={handleTogglePropertiesPanel}
@@ -4078,7 +4029,7 @@ const displayedPosition = seekPreviewPosition ?? position;
         onConvertAudioAction={!isAudioMode ? handleOpenAudioConversion : undefined}
         onScreenshot={handleScreenshot}
         trimLabel={video.isClip ? "Trim Again" : "Trim"}
-        zoomLabel={zoomScale > MIN_PINCH_SCALE + 0.01 ? "Reset Zoom" : "Pinch Zoom"}
+        zoomLabel={zoomScale > 1 ? "Reset Zoom" : "Pinch Zoom"}
         onZoomAction={!isAudioMode ? handleZoomAction : undefined}
         onClose={handleClose}
         onPrev={previousVideo ? handlePrev : undefined}
