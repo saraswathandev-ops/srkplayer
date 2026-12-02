@@ -13,7 +13,7 @@ import {
   Text,
   View,
 } from "react-native";
-import ReAnimated, { Easing, useAnimatedStyle, useSharedValue, withTiming, cancelAnimation } from "react-native-reanimated";
+import ReAnimated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming, cancelAnimation } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ui } from "@/constants/ui";
 import { formatDuration } from "@/utils/formatters";
@@ -27,8 +27,6 @@ const PLAYER_ACCENT = ui.player.accent;
 const PLAYER_UI = { spacing: ui.space, controls: { touch: ui.touch, utility: ui.touch, play: 56, skip: ui.touch }, timeline: { track: 4, thumb: 14, touch: ui.touch } };
 const TRANSPORT_GAP = 2;
 const UTILITY_GAP = 4;
-const TRANSPORT_WIDTH = PLAYER_UI.controls.play + 4 * (PLAYER_UI.controls.skip + TRANSPORT_GAP);
-const COMPACT_TRANSPORT_WIDTH = PLAYER_UI.controls.play + 2 * (PLAYER_UI.controls.skip + TRANSPORT_GAP);
 
 type Props = {
   mediaType: "video" | "audio";
@@ -48,6 +46,7 @@ type Props = {
   seekPreviewPosition?: number | null;
   forcedAspectRatio?: string | null;
   decoderMode?: string;
+  resolutionLabel?: string;
   volumeBoost?: number;
   audioTrackLabel?: string;
   volume?: number;
@@ -113,6 +112,7 @@ export function VideoPlayerControls({
   seekPreviewPosition,
   forcedAspectRatio,
   decoderMode,
+  resolutionLabel,
   volumeBoost = 1,
   audioTrackLabel,
   volume = 1,
@@ -174,6 +174,7 @@ export function VideoPlayerControls({
     opacity.value = withTiming(visible ? 1 : 0, {
       duration: visible ? 160 : 200,
       easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
     });
     return () => cancelAnimation(opacity);
   }, [visible, opacity]);
@@ -271,10 +272,14 @@ export function VideoPlayerControls({
     PLAYER_UI.controls.touch + Math.max(PLAYER_UI.controls.utility, Math.ceil(42 * fontScale) + 8),
   ) + UTILITY_GAP;
   const availableWidth = safeWidth - 2 * horizontalPadding;
-  const showQuickSeek = availableWidth >= TRANSPORT_WIDTH;
+  const skipWidth = (Number(Boolean(onPrev)) + Number(Boolean(onNext))) * (PLAYER_UI.controls.skip + TRANSPORT_GAP);
+  const compactTransportWidth = PLAYER_UI.controls.play + skipWidth;
+  const transportWidth = compactTransportWidth + 2 * (PLAYER_UI.controls.skip + TRANSPORT_GAP);
+  const showQuickSeek = safeDuration > 0 && availableWidth >= transportWidth;
   const showTopShortcuts = !isAudioMode && availableWidth >= 312;
   const showTopAudio = showTopShortcuts && availableWidth >= 400;
-  const stackBottomControls = !isLocked && availableWidth < (showQuickSeek ? TRANSPORT_WIDTH : COMPACT_TRANSPORT_WIDTH) + 2 * sideWidth;
+  const stackBottomControls = !isLocked && availableWidth < (showQuickSeek ? transportWidth : compactTransportWidth) + 2 * sideWidth;
+  const metadata = [resolutionLabel, decoderMode].filter(Boolean).join(" · ");
   const seekBy = (delta: number) => {
     if (safeDuration <= 0) return;
     onSeek(Math.min(safeDuration, Math.max(0, safePosition + delta)));
@@ -527,6 +532,8 @@ export function VideoPlayerControls({
   return (
     <ReAnimated.View
       pointerEvents={visible ? "box-none" : "none"}
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
       style={[
         styles.overlay,
         { paddingTop: insets.top, paddingRight: insets.right, paddingBottom: insets.bottom, paddingLeft: insets.left },
@@ -563,6 +570,7 @@ export function VideoPlayerControls({
           </Pressable>
           <View style={styles.topTextBlock}>
             <Text style={styles.title} numberOfLines={isShortLandscape ? 1 : 2}>{title}</Text>
+            {metadata ? <Text style={styles.mediaMetadata} numberOfLines={1}>{metadata}</Text> : null}
           </View>
           {!isLocked && showTopShortcuts ? (
             <>
@@ -571,7 +579,7 @@ export function VideoPlayerControls({
                   accessibilityLabel={`Decoder, ${decoderMode ?? "Auto"}`}
                   onPress={() => triggerAction(onCycleDecoderMode)}
                   style={({ pressed }) => [styles.iconBtn, pressed && styles.iconBtnPressed]}>
-                  <Text style={styles.speedPillText}>{decoderMode ?? "Auto"}</Text>
+                  <Feather name="cpu" size={21} color="#fff" />
                 </Pressable>
               ) : null}
               {onOpenSubtitles ? (
@@ -611,6 +619,7 @@ export function VideoPlayerControls({
         title="Player settings"
         actions={settingsActions}
         onClose={onToggleQuickActions}
+        sidePanel={screenWidth > screenHeight}
       />
 
       {/* Bottom area — always rendered so lock button is always reachable */}
@@ -660,6 +669,13 @@ export function VideoPlayerControls({
           {/* Lock / hold-to-unlock button — always at bottom left */}
           {isLocked ? (
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Unlock player"
+              accessibilityHint="Activate to unlock. Touch and hold when using touch controls."
+              accessibilityActions={[{ name: "activate" }]}
+              onAccessibilityAction={({ nativeEvent }) => {
+                if (nativeEvent.actionName === "activate") onToggleLockMode();
+              }}
               onPressIn={handleUnlockHoldStart}
               onPressOut={handleUnlockHoldEnd}
               onPress={() => undefined}
@@ -707,25 +723,19 @@ export function VideoPlayerControls({
       {/* Center transport controls — only when unlocked */}
       {!isLocked ? (
         <View style={[styles.bottomTransport, stackBottomControls && styles.bottomTransportStacked]} pointerEvents="box-none">
-          <Pressable
+          {onPrev ? <Pressable
             accessibilityRole="button"
             accessibilityLabel="Previous video"
-            onPress={onPrev ? () => triggerAction(onPrev) : undefined}
-            disabled={!onPrev}
-            style={({ pressed }) => [
-              styles.centerSkipBtn,
-              pressed && onPrev ? styles.centerSkipBtnPressed : null,
-              !onPrev ? styles.centerSkipBtnDisabled : null,
-            ]}
+            onPress={() => triggerAction(onPrev)}
+            style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed]}
           >
-            <Ionicons name="play-skip-back" size={25} color={onPrev ? "#fff" : "rgba(255,255,255,0.28)"} />
-          </Pressable>
+            <Ionicons name="play-skip-back" size={25} color="#fff" />
+          </Pressable> : null}
 
           {showQuickSeek ? (
             <Pressable accessibilityRole="button" accessibilityLabel={`Rewind ${seekStep} seconds`}
-              accessibilityState={{ disabled: safeDuration <= 0 }}
-              disabled={safeDuration <= 0} onPress={() => triggerAction(() => seekBy(-seekStep))}
-              style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed, safeDuration <= 0 && styles.centerSkipBtnDisabled]}>
+              onPress={() => triggerAction(() => seekBy(-seekStep))}
+              style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed]}>
               <MaterialCommunityIcons name={fineSeek ? "rewind" : "rewind-10"} size={25} color="#fff" />
             </Pressable>
           ) : null}
@@ -745,25 +755,19 @@ export function VideoPlayerControls({
 
           {showQuickSeek ? (
             <Pressable accessibilityRole="button" accessibilityLabel={`Forward ${seekStep} seconds`}
-              accessibilityState={{ disabled: safeDuration <= 0 }}
-              disabled={safeDuration <= 0} onPress={() => triggerAction(() => seekBy(seekStep))}
-              style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed, safeDuration <= 0 && styles.centerSkipBtnDisabled]}>
+              onPress={() => triggerAction(() => seekBy(seekStep))}
+              style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed]}>
               <MaterialCommunityIcons name={fineSeek ? "fast-forward" : "fast-forward-10"} size={25} color="#fff" />
             </Pressable>
           ) : null}
-          <Pressable
+          {onNext ? <Pressable
             accessibilityRole="button"
             accessibilityLabel="Next video"
-            onPress={onNext ? () => triggerAction(onNext) : undefined}
-            disabled={!onNext}
-            style={({ pressed }) => [
-              styles.centerSkipBtn,
-              pressed && onNext ? styles.centerSkipBtnPressed : null,
-              !onNext ? styles.centerSkipBtnDisabled : null,
-            ]}
+            onPress={() => triggerAction(onNext)}
+            style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed]}
           >
-            <Ionicons name="play-skip-forward" size={25} color={onNext ? "#fff" : "rgba(255,255,255,0.28)"} />
-          </Pressable>
+            <Ionicons name="play-skip-forward" size={25} color="#fff" />
+          </Pressable> : null}
 
         </View>
       ) : null}
@@ -903,6 +907,11 @@ const styles = StyleSheet.create({
     paddingRight: 6,
     alignSelf: "flex-start",
     marginTop: 8,
+  },
+  mediaMetadata: {
+    color: "#E1E7F1",
+    fontSize: 12,
+    marginTop: 2,
   },
   lockBannerText: {
     color: "#fff",
@@ -1049,9 +1058,6 @@ const styles = StyleSheet.create({
   centerSkipBtnPressed: {
     backgroundColor: "rgba(255,255,255,0.1)",
     transform: [{ scale: 0.88 }],
-  },
-  centerSkipBtnDisabled: {
-    opacity: 0.5,
   },
   centerPlayBtn: {
     width: PLAYER_UI.controls.play,
@@ -1240,6 +1246,8 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   aspectBtn: {
+    minHeight: PLAYER_UI.controls.touch,
+    justifyContent: "center",
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 20,
@@ -1264,6 +1272,7 @@ const styles = StyleSheet.create({
 
   // Lock button at bottom left
   lockBottomBtn: {
+    minHeight: PLAYER_UI.controls.touch,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,

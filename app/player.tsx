@@ -17,6 +17,7 @@ import ReAnimated, {
 import { useNavigation, useRoute } from "@react-navigation/native";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
   AppState,
@@ -40,6 +41,7 @@ import { PlayerGestureLayer } from "@/components/player/PlayerGestureLayer";
 import { usePlayerGestures } from "@/hooks/usePlayerGestures";
 import { usePlaybackSessionGuard } from "@/features/playback/hooks/usePlaybackSessionGuard";
 import { usePlaybackControls } from "@/features/playback/hooks/usePlaybackControls";
+import { usePlaybackTaps, type PlaybackTapZone } from "@/features/playback/hooks/usePlaybackTaps";
 import { usePlaybackRecovery } from "@/features/playback/hooks/usePlaybackRecovery";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import TrackPlayer, { Capability, Event, State } from "react-native-track-player";
@@ -90,10 +92,8 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const VOLUME_BOOST_LEVELS = [1, 1.25, 1.5, 2];
 const CONTROL_TIMEOUT = 3000;
 const RESUME_COUNTDOWN_SEC = 3;
-const DOUBLE_TAP_SEEK_SECONDS = 10;
 const HUD_TIMEOUT = 1000;
 const SCREENSHOT_PREVIEW_TIMEOUT = 3000;
-const DOUBLE_TAP_TIMEOUT = 280;
 const DOUBLE_TAP_EDGE_RATIO = 0.32;
 const GESTURE_ACTIVATION_DISTANCE = 12;
 const VERTICAL_GESTURE_SENSITIVITY_PX = 260;
@@ -115,7 +115,6 @@ const VIDEO_RELOAD_LOOP_THRESHOLD = 3;
 
 type ContentFitMode = "contain" | "cover" | "fill";
 type GestureMode = "volume" | "brightness" | "seek" | "zoom";
-type TapZone = "left" | "center" | "right";
 type VideoNaturalSize = { width: number; height: number };
 type DecoderMode = "hwPlus" | "hw" | "sw";
 type PlayerAudioTrack = {
@@ -580,7 +579,6 @@ export default function PlayerScreen() {
   } | null>(null);
 
   const hudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const screenshotTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const volumePersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resumePromptTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -588,7 +586,6 @@ export default function PlayerScreen() {
   const lastAudibleVolume = useRef(clamp01(settings.defaultVolume) > 0.001 ? clamp01(settings.defaultVolume) : 1);
   const pendingGestureUpdate = useRef<| { mode: "seek"; value: number; duration: number; direction: "forward" | "rewind" } | null>(null);
   const seekPreviewPositionRef = useRef<number | null>(null);
-  const lastTap = useRef<{ time: number; zone: TapZone | null }>({ time: 0, zone: null });
   const hasRestoredPosition = useRef(false);
   const isMounted = useRef(true);
   const backgroundPlayRef = useRef(settings.backgroundPlay);
@@ -640,6 +637,24 @@ export default function PlayerScreen() {
   const prevBrightnessPercentRef = useRef(0);
   const nightModeRef = useRef(false);
   const isScrubbingRef = useRef(false);
+  const [timelineScrubbing, setTimelineScrubbing] = useState(false);
+  const [screenReaderEnabled, setScreenReaderEnabled] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    let current = true;
+    let receivedChange = false;
+    const subscription = AccessibilityInfo.addEventListener("screenReaderChanged", enabled => {
+      receivedChange = true;
+      setScreenReaderEnabled(enabled);
+    });
+    void AccessibilityInfo.isScreenReaderEnabled().then(enabled => {
+      if (current && !receivedChange) setScreenReaderEnabled(enabled);
+    }).catch(() => undefined);
+    return () => {
+      current = false;
+      subscription.remove();
+    };
+  }, []);
   const brightnessSavedRef = useRef(false);
   const brightnessRestoredRef = useRef(false);
   const brightnessLifecycleRef = useRef({
@@ -649,7 +664,6 @@ export default function PlayerScreen() {
     generation: 0,
   });
   const sessionIdRef = useRef<number>(Date.now());
-  const doubleTapChainRef = useRef<{ zone: 'left' | 'right' | null; count: number; resetTimer: ReturnType<typeof setTimeout> | null }>({ zone: null, count: 0, resetTimer: null });
   const loadLoopTrackerRef = useRef<{
     key: string | null;
     firstAt: number;
@@ -1678,7 +1692,7 @@ export default function PlayerScreen() {
   }, []);
   const { controlsVisible, setControlsVisible, hideAllControls, scheduleHideControls } = usePlaybackControls({
     isPlaying,
-    holdVisible: isLocked || Boolean(resumePrompt) || utilityRailExpanded ||
+    holdVisible: !isPlaying || isLocked || screenReaderEnabled || timelineScrubbing || Boolean(resumePrompt) || utilityRailExpanded ||
       quickActionsExpanded || propertiesPanelVisible || trimPanelVisible || Boolean(activeTrackSheet) || subtitleSheetVisible,
     timeout: CONTROL_TIMEOUT,
     onHide: closeControlPanels,
@@ -1687,7 +1701,7 @@ export default function PlayerScreen() {
   useEffect(() => {
     return () => {
       if (hudTimer.current) clearTimeout(hudTimer.current);
-      if (tapTimer.current) clearTimeout(tapTimer.current);
+      if (gestureBarHideRef.current) clearTimeout(gestureBarHideRef.current);
       if (screenshotTimer.current) clearTimeout(screenshotTimer.current);
       if (resumePromptTimer.current) clearTimeout(resumePromptTimer.current);
       if (gestureFrame.current !== null) {
@@ -1732,7 +1746,7 @@ export default function PlayerScreen() {
   ]);
 
   const getTapZone = useCallback(
-    (locationX: number): TapZone => {
+    (locationX: number): PlaybackTapZone => {
       if (!Number.isFinite(locationX)) return "center";
       const w = effectiveViewportWidth;
       const edgeWidth = w * DOUBLE_TAP_EDGE_RATIO;
@@ -1824,6 +1838,7 @@ export default function PlayerScreen() {
 
   const handleScrubbingChange = useCallback((isScrubbing: boolean) => {
     isScrubbingRef.current = isScrubbing;
+    setTimelineScrubbing(isScrubbing);
     if (isScrubbing) {
       gestureRef.current.mode = null;
       clearSeekPreview();
@@ -1832,115 +1847,25 @@ export default function PlayerScreen() {
 
   // Each completed double-tap is a fixed 10-second seek.
   // Repeated double-taps do not accumulate into larger jumps.
-  const handleSeekForward = useCallback(() => {
-    const seekAmount = DOUBLE_TAP_SEEK_SECONDS;
-    const basePosition = seekPreviewPosition ?? position;
-    const safeDuration = duration > 0 ? duration : Math.max(basePosition, 0);
-    const nextPosition = clamp(basePosition + seekAmount, 0, safeDuration || 0);
-    if (Platform.OS !== "web") {
-      ReactNativeHapticFeedback.trigger("impactLight", { enableVibrateFallback: true });
-    }
-    handleSeek(nextPosition);
-    showHud(
-      "seek",
-      `+${seekAmount}s`,
-      safeDuration > 0 ? nextPosition / safeDuration : 0
-    );
-  }, [
+  const preferredTapInterval = settings.doubleTapSeek;
+  const tapInterval = [5, 10, 15, 30].includes(preferredTapInterval) ? preferredTapInterval : 10;
+  const { tap, cancelTaps } = usePlaybackTaps({
+    session: trackSheetSession,
+    enabled: !isLocked && !timelineScrubbing,
+    position: seekPreviewPosition ?? position,
     duration,
-    handleSeek,
-    position,
-    seekPreviewPosition,
-    showHud,
-  ]);
-
-  const handleSeekBackward = useCallback(() => {
-    const seekAmount = DOUBLE_TAP_SEEK_SECONDS;
-    const basePosition = seekPreviewPosition ?? position;
-    const safeDuration = duration > 0 ? duration : Math.max(basePosition, 0);
-    const nextPosition = clamp(basePosition - seekAmount, 0, safeDuration || 0);
-    if (Platform.OS !== "web") {
-      ReactNativeHapticFeedback.trigger("impactLight", { enableVibrateFallback: true });
-    }
-    handleSeek(nextPosition);
-    showHud(
-      "seek",
-      `-${seekAmount}s`,
-      safeDuration > 0 ? nextPosition / safeDuration : 0
-    );
-  }, [
-    duration,
-    handleSeek,
-    position,
-    seekPreviewPosition,
-    showHud,
-  ]);
-
-  const handleTap = useCallback(
-    (event: { nativeEvent?: { locationX?: number } }) => {
-      if (isLocked) return;
-      const zone = getTapZone(event.nativeEvent?.locationX ?? NaN);
-      const now = Date.now();
-      const controlsWereVisible = controlsVisible;
-
-      if (!controlsWereVisible) {
-        if (tapTimer.current) {
-          clearTimeout(tapTimer.current);
-          tapTimer.current = null;
-        }
-        // Reveal controls on the first tap, but keep that tap eligible for a
-        // second tap so double-tap seek works even when the controls were hidden.
-        if (doubleTapChainRef.current.resetTimer) {
-          clearTimeout(doubleTapChainRef.current.resetTimer);
-        }
-        doubleTapChainRef.current = { zone: null, count: 0, resetTimer: null };
-        lastTap.current = { time: now, zone };
-        tapTimer.current = setTimeout(() => {
-          lastTap.current = { time: 0, zone: null };
-          tapTimer.current = null;
-        }, DOUBLE_TAP_TIMEOUT);
-        setControlsVisible(true);
-        scheduleHideControls();
-        return;
+    interval: tapInterval,
+    onToggleControls: toggleControls,
+    onSeek: handleSeek,
+    onPreview: (target, offset) => {
+      if (Platform.OS !== "web") {
+        ReactNativeHapticFeedback.trigger("impactLight", { enableVibrateFallback: true });
       }
-
-      const isDoubleTap =
-        zone !== "center" &&
-        lastTap.current.zone === zone &&
-        now - lastTap.current.time <= DOUBLE_TAP_TIMEOUT;
-
-      if (tapTimer.current) {
-        clearTimeout(tapTimer.current);
-        tapTimer.current = null;
-      }
-
-      if (isDoubleTap) {
-        lastTap.current = { time: 0, zone: null };
-        if (zone === "left") {
-          handleSeekBackward();
-        } else {
-          handleSeekForward();
-        }
-        return;
-      }
-
-      lastTap.current = { time: now, zone };
-      tapTimer.current = setTimeout(() => {
-        lastTap.current = { time: 0, zone: null };
-        toggleControls();
-        tapTimer.current = null;
-      }, DOUBLE_TAP_TIMEOUT);
+      const direction = offset < 0 ? "rewind" : "forward";
+      const label = offset === 0 ? formatDuration(target) : `${offset > 0 ? "+" : "−"}${Math.round(Math.abs(offset))}s`;
+      showHud("seek", label, target / duration, direction);
     },
-    [
-      controlsVisible,
-      getTapZone,
-      handleSeekBackward,
-      handleSeekForward,
-      isLocked,
-      scheduleHideControls,
-      toggleControls,
-    ]
-  );
+  });
 
   const handleSpeedChange = useCallback(() => {
     if (!player) return;
@@ -2312,10 +2237,7 @@ export default function PlayerScreen() {
     setIsLocked(nextLocked);
     setControlsVisible(true);
     if (nextLocked) {
-      if (tapTimer.current) {
-        clearTimeout(tapTimer.current);
-        tapTimer.current = null;
-      }
+      cancelTaps();
       gestureRef.current.mode = null;
       setActiveGestureMode(null);
       setUtilityRailExpanded(false);
@@ -2323,7 +2245,7 @@ export default function PlayerScreen() {
       setPropertiesPanelVisible(false);
       setTrimPanelVisible(false);
     }
-  }, [isLocked]);
+  }, [cancelTaps, isLocked, setControlsVisible]);
 
   const showLockedScreenAlert = useCallback(() => {
     return;
@@ -2943,7 +2865,8 @@ export default function PlayerScreen() {
   ]);
 
   const playerGesture = usePlayerGestures({
-    enabled: !isScrubbingRef.current,
+    sessionKey: trackSheetSession,
+    enabled: !timelineScrubbing,
     locked: isLocked,
     isAudioMode,
     viewportWidth: effectiveViewportWidth,
@@ -2967,7 +2890,7 @@ export default function PlayerScreen() {
       swipeSeekSensitivity: settings.swipeSeekSensitivity ?? 1,
       invertVerticalSwipe: settings.invertVerticalSwipe ?? false,
     },
-    onTap: (locationX) => handleTap({ nativeEvent: { locationX } }),
+    onTap: (locationX) => tap(getTapZone(locationX)),
     onSeek: handleSeek,
     onSeekCancel: clearSeekPreview,
     onSeekPreview: (nextPosition, direction) => {
@@ -2982,11 +2905,18 @@ export default function PlayerScreen() {
     onBrightnessChange: handleSetBrightness,
     onZoomChange: handleSetZoomScale,
     onModeChange: (mode) => {
+      if (gestureBarHideRef.current) {
+        clearTimeout(gestureBarHideRef.current);
+        gestureBarHideRef.current = null;
+      }
+      if (mode !== null) cancelTaps();
       if (mode === "volume" || mode === "brightness") {
         setActiveGestureMode(mode);
       } else if (mode === null) {
-        if (gestureBarHideRef.current) clearTimeout(gestureBarHideRef.current);
-        gestureBarHideRef.current = setTimeout(() => setActiveGestureMode(null), 800);
+        gestureBarHideRef.current = setTimeout(() => {
+          gestureBarHideRef.current = null;
+          setActiveGestureMode(null);
+        }, 800);
       }
     },
     onLongPressStart: handleLongPressStart,
@@ -4130,6 +4060,7 @@ const displayedPosition = seekPreviewPosition ?? position;
         nightMode={nightMode}
         orientationMode={effectiveOrientationMode}
         decoderMode={actualDecoderLabel}
+        resolutionLabel={videoNaturalSize ? `${videoNaturalSize.width} × ${videoNaturalSize.height}` : undefined}
         volumeBoost={volumeBoost}
         audioTrackLabel={audioTrackLabel}
         onToggleMute={handleToggleMute}
