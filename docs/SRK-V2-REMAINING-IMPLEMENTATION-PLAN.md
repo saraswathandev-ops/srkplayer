@@ -14,6 +14,11 @@
 | V2-11.3 | P0 | UI/gesture acceptance | portrait/landscape, 320/360/412dp, TalkBack, lock, double-tap, swipe, pinch, resume and cancellation |
 | V2-11.4 | P0 | Release/merge | reconcile open PRs, successful exact-head CI, APK smoke test, explicit approval, retain rollback artifact |
 
+### V2-10.3 checklist
+
+- [x] Add opt-in local playback diagnostics in `825fd90`. The latest 100 entries contain fixed decoder and outcome labels and available recognized codec families. Settings reuses the existing log viewer, clipboard export and clear action. TypeScript, lint, web bundle, and focused retention, redaction and clear checks passed.
+- [ ] Verify the Android APK and device behavior for opt-in, decoder fallback, copying and clearing. LibVLC codec metadata is currently unavailable in the player bridge.
+
 ## Carry-over gaps from partially completed phases
 - V2-05: external subtitle sidecar discovery, font/position, Media3 support only where native capability verified.
 - V2-07.4: validate duration units, other formats, exact counts and large-library search latency; current legacy normalization heuristic can misclassify long items.

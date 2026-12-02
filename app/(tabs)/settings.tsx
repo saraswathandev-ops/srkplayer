@@ -22,6 +22,7 @@ import {
   type StorageDiagnostics,
 } from "@/services/storageMaintenance";
 import { getCrashLogs, clearCrashLogs } from "@/services/crashManager";
+import { clearPlaybackDiagnostics, getPlaybackDiagnostics } from "@/services/playbackDiagnostics";
 import {
   FONT_SIZE_OPTIONS,
   THEME_PRESET_OPTIONS,
@@ -237,7 +238,8 @@ export default function SettingsScreen() {
     L.info('loading crash logs');
     setCrashLogsLoading(true);
     try {
-      const logs = await getCrashLogs();
+      const [crashLogs, playbackLogs] = await Promise.all([getCrashLogs(), getPlaybackDiagnostics()]);
+      const logs = playbackLogs ? `Playback diagnostics\n${playbackLogs}\n\nCrash logs\n${crashLogs}` : crashLogs;
       L.info('crash logs loaded', { chars: logs.length });
       if (!isMountedRef.current) return;
       setCrashLogsContent(logs);
@@ -261,20 +263,25 @@ export default function SettingsScreen() {
     if (Platform.OS !== "web") {
       ReactNativeHapticFeedback.trigger("notificationSuccess");
     }
-    Alert.alert("Copied", "Crash logs copied to clipboard.");
+    Alert.alert("Copied", "Diagnostic logs copied to clipboard.");
   };
 
   const handleClearCrashLogs = () => {
     Alert.alert(
-      "Clear Crash Logs?",
-      "This will remove all saved crash log entries.",
+      "Clear diagnostic logs?",
+      "This will remove all saved crash and playback log entries.",
       [
         { text: "Cancel", style: "cancel" },
         {
           text: "Clear",
           style: "destructive",
           onPress: async () => {
-            await clearCrashLogs();
+            try {
+              await Promise.all([clearCrashLogs(), clearPlaybackDiagnostics()]);
+            } catch {
+              Alert.alert("Could not clear diagnostic logs");
+              return;
+            }
             if (!isMountedRef.current) return;
             setCrashLogsContent("No crash logs found.");
             if (Platform.OS !== "web") {
@@ -505,9 +512,16 @@ export default function SettingsScreen() {
           <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>Diagnostics</Text>
           <View style={[styles.group, { backgroundColor: glassSurface, borderColor: colors.border }]}>
             <SettingRow
+              icon={<Feather name="activity" size={16} color={colors.primary} />}
+              label="Playback diagnostics"
+              sublabel="Save decoder and playback outcomes on this device"
+              right={<Switch accessibilityLabel="Playback diagnostics" value={settings.playbackDiagnostics} onValueChange={() => toggle("playbackDiagnostics")} />}
+            />
+            <View style={[styles.separator, { backgroundColor: colors.border }]} />
+            <SettingRow
               icon={<Feather name="file-text" size={16} color={colors.primary} />}
-              label="Crash Logs"
-              sublabel="View recent app errors"
+              label="Diagnostic logs"
+              sublabel="View, copy or clear local logs"
               onPress={handleViewCrashLogs}
               right={<Feather name="chevron-right" size={18} color={colors.textTertiary} />}
             />
@@ -615,8 +629,8 @@ export default function SettingsScreen() {
             <View style={[styles.crashLogsSheet, { backgroundColor: glassSurface, borderColor: colors.border }]}>
               <View style={[styles.sheetHandle, { backgroundColor: colors.textTertiary }]} />
               <View style={styles.crashLogsHeader}>
-                <Text style={[styles.crashLogsTitle, { color: colors.text }]}>App Crash Logs</Text>
-                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close crash logs" onPress={() => setCrashLogsVisible(false)} style={styles.crashLogsCloseBtn}>
+                <Text style={[styles.crashLogsTitle, { color: colors.text }]}>Diagnostic logs</Text>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close diagnostic logs" onPress={() => setCrashLogsVisible(false)} style={styles.crashLogsCloseBtn}>
                   <Feather name="x" size={20} color={colors.text} />
                 </TouchableOpacity>
               </View>
