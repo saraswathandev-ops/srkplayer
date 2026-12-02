@@ -121,4 +121,12 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 - [x] Filter private folder records out of the queue. Reset the playback snapshot on transition and reuse saved progress for the exact target item.
 - [x] TypeScript, lint, web bundling and scripted checks for private-folder filtering, reorder bounds, failure skips, wrapping and queue exhaustion passed.
 - [ ] Verify queue transitions, resume position and failure feedback on Android. Workflow monitoring was skipped as requested.
-- [ ] V3-09 through V3-12 remain pending.
+
+## V3-09 implementation checklist
+
+- [x] `e7eb52f` adds in-player engine selection with position preservation. Labels distinguish Media3 automatic selection from LibVLC software decoding or requested hardware acceleration.
+- [x] Android Media3 embedded subtitles can be selected by a unique label or language. Ambiguous tracks are shown disabled. LibVLC keeps external subtitle selection and synchronization controls. The shared settings sheet explains unavailable chapters, synchronization and A–B repeat.
+- [x] Add explicit speed presets, custom speeds from 0.50× to 2.00×, and explicit sleep-timer choices. Keep the existing audio, repeat, fit and aspect controls.
+- [x] TypeScript, lint, web bundling and scripted checks for capability labels, subtitle selector ambiguity and custom speed parsing passed.
+- [ ] Check subtitle selection, audio sync, engine switching, and settings layout on physical Android. APK workflow monitoring was skipped as requested.
+- [ ] V3-10 through V3-12 remain pending.
