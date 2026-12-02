@@ -63,3 +63,11 @@ Reuse hooks/usePlayerGestures.ts, components/player/PlayerGestureLayer.tsx, Play
 
 ## Delivery
 Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/Notion only. Run npm ci, npm run typecheck, npm run lint, web bundle and Android APK workflow. Keep prior successful APK and rollback via revert. Do not bypass required CI or claim device testing from build logs.
+
+## V3-01 implementation checklist
+
+- [x] Audit the V2 base at `dce203de`. Media3 takes seconds and LibVLC converts to milliseconds at the native boundary. The gesture surface already routes pinch, pan, hold and tap through Gesture Handler. Timeline and surface seeks used a shim plus a duplicate direct native call.
+- [x] `70684b6` routes seeks through the shim, clears pending work when the media changes, and gives each mounted source and decoder generation its own guarded surface. A newly mounted player owns its own native ref and replaces the previous shared session.
+- [x] Local TypeScript, lint, web bundling and focused session ownership checks passed.
+- [ ] Validate the exact head with the Android APK workflow and verify on-device seek, resume, decoder fallback and audio handoff. Physical V2 release acceptance remains pending. V3 development started from the committed V2 base as requested.
+- [ ] V3-02 through V3-12 remain pending.
