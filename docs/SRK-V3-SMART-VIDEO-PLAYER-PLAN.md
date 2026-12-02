@@ -63,3 +63,7 @@ Reuse hooks/usePlayerGestures.ts, components/player/PlayerGestureLayer.tsx, Play
 
 ## Delivery
 Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/Notion only. Run npm ci, npm run typecheck, npm run lint, web bundle and Android APK workflow. Keep prior successful APK and rollback via revert. Do not bypass required CI or claim device testing from build logs.
+
+## Implementation status
+
+- [ ] V3-01 through V3-12 are pending the V2 release gate. The latest verified V2 CI baseline is `dce203de`. Physical Android V2 acceptance remains unverified. [V2 PR #27](https://github.com/saraswathandev-ops/srkplayer/pull/27)
