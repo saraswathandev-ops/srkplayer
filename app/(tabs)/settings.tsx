@@ -101,7 +101,7 @@ export default function SettingsScreen() {
   };
 
   const cycleVideoSizeMode = () => {
-    const modes: PlayerSettings["videoSizeMode"][] = ["fit", "expand", "stretch"];
+    const modes: PlayerSettings["videoSizeMode"][] = ["fit", "expand", "original", "stretch"];
     const index = modes.indexOf(settings.videoSizeMode);
     updateSettings({ videoSizeMode: modes[(index + 1) % modes.length] });
   };

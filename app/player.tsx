@@ -25,6 +25,7 @@ import {
   BackHandler,
   FlatList,
   useWindowDimensions,
+  PixelRatio,
   Platform,
   Pressable,
   ScrollView,
@@ -33,6 +34,7 @@ import {
   Text,
   TextInput,
   View,
+  type ViewStyle,
 } from "react-native";
 
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -42,6 +44,7 @@ import { usePlayerGestures } from "@/hooks/usePlayerGestures";
 import { usePlaybackSessionGuard } from "@/features/playback/hooks/usePlaybackSessionGuard";
 import { usePlaybackControls } from "@/features/playback/hooks/usePlaybackControls";
 import { usePlaybackTaps, type PlaybackTapZone } from "@/features/playback/hooks/usePlaybackTaps";
+import { getVideoFrame, RESET_VIDEO_ZOOM, type VideoFitMode, type VideoZoomTransform } from "@/features/playback/videoZoom";
 import { usePlaybackRecovery } from "@/features/playback/hooks/usePlaybackRecovery";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import TrackPlayer, { Capability, Event, State } from "react-native-track-player";
@@ -84,6 +87,8 @@ import {
 import {
   MIN_RESUME_POSITION_SECONDS,
 } from "@/services/playbackProgressService";
+import { getPrivateFolderNames } from "@/services/folderService";
+import { moveUpcomingVideo, nextQueuedVideo, orderVideoQueue } from "@/features/playback/videoQueue";
 import { getVideosByFolder, saveVideoDimensions } from "@/services/videoService";
 import { cancelVideoToAudioConversion, convertVideoToAudio, type AudioConversionFormat } from "@/services/videoAudioConversion";
 
@@ -97,8 +102,6 @@ const SCREENSHOT_PREVIEW_TIMEOUT = 3000;
 const DOUBLE_TAP_EDGE_RATIO = 0.32;
 const GESTURE_ACTIVATION_DISTANCE = 12;
 const VERTICAL_GESTURE_SENSITIVITY_PX = 260;
-const MIN_PINCH_SCALE = 1;
-const MAX_PINCH_SCALE = 3;
 const QUEUE_ITEM_LAYOUT_HEIGHT = 76;
 const UP_NEXT_SEPARATOR_HEIGHT = 8;
 const UP_NEXT_PAGE_SIZE = 10;
@@ -113,7 +116,6 @@ const VIDEO_BUFFER_CONFIG = {
 const VIDEO_RELOAD_LOOP_WINDOW_MS = 2500;
 const VIDEO_RELOAD_LOOP_THRESHOLD = 3;
 
-type ContentFitMode = "contain" | "cover" | "fill";
 type GestureMode = "volume" | "brightness" | "seek" | "zoom";
 type VideoNaturalSize = { width: number; height: number };
 type DecoderMode = "hwPlus" | "hw" | "sw";
@@ -129,6 +131,8 @@ type PlayerAudioTrack = {
 type VideoThumbnail = { uri: string };
 
 type VideoPlayerShim = {
+  _setCurrentTime: (time: number) => void;
+  _setDuration: (duration: number) => void;
   play: () => void;
   pause: () => void;
   release: () => void;
@@ -209,19 +213,6 @@ function applyGestureCurve(value: number, exponent = 1.08) {
   return Math.sign(safeValue) * Math.pow(Math.abs(safeValue), exponent);
 }
 
-function getTouchDistance(
-  touches?: ReadonlyArray<{ pageX: number; pageY: number } | null>
-) {
-  if (!touches || touches.length < 2) return 0;
-  const firstTouch = touches[0];
-  const secondTouch = touches[1];
-  if (!firstTouch || !secondTouch) return 0;
-  return Math.hypot(
-    secondTouch.pageX - firstTouch.pageX,
-    secondTouch.pageY - firstTouch.pageY
-  );
-}
-
 // Returns a delta value (positive = up = increase) for relative gesture control
 function resolveVerticalGestureDelta(options: {
   dy: number;
@@ -273,21 +264,24 @@ function formatFileSize(size: number) {
   return `${value >= 10 || unitIndex === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`;
 }
 
-function fitFromSetting(mode: "fit" | "expand" | "stretch"): ContentFitMode {
+const FIT_MODES = ["contain", "cover", "original", "fill"] as const;
+const FIT_LABELS: Record<VideoFitMode, string> = {
+  contain: "Fit",
+  cover: "Fill screen",
+  original: "Original size",
+  fill: "Stretch",
+};
+
+function fitFromSetting(mode: typeof settingsFitModes[number]): VideoFitMode {
   if (mode === "expand") return "cover";
   if (mode === "stretch") return "fill";
-  return "contain";
+  return mode === "original" ? "original" : "contain";
 }
 
-function initialPlayerFitFromSetting(mode: "fit" | "expand" | "stretch"): ContentFitMode {
-  const savedMode = fitFromSetting(mode);
-  return savedMode === "contain" ? "cover" : savedMode;
-}
+const settingsFitModes = ["fit", "expand", "original", "stretch"] as const;
 
-function settingFromFit(mode: ContentFitMode) {
-  if (mode === "cover") return "expand" as const;
-  if (mode === "fill") return "stretch" as const;
-  return "fit" as const;
+function settingFromFit(mode: VideoFitMode) {
+  return settingsFitModes[FIT_MODES.indexOf(mode)];
 }
 
 function parseAspectRatio(ratio: string | null) {
@@ -506,10 +500,26 @@ export default function PlayerScreen() {
   const [brightnessLevel, setBrightnessLevel] = useState(0.5);
   const [isMuted, setIsMuted] = useState(clamp01(settings.defaultVolume) <= 0.001);
   const [loopMode, setLoopMode] = useState<"none" | "one" | "all">(settings.loopMode);
-  const [contentFitMode, setContentFitMode] = useState<ContentFitMode>(
-    initialPlayerFitFromSetting(settings.videoSizeMode)
+  const [contentFitMode, setContentFitMode] = useState<VideoFitMode>(
+    fitFromSetting(settings.videoSizeMode)
   );
-  const [zoomScale, setZoomScale] = useState(MIN_PINCH_SCALE);
+  const [zoomScale, setZoomScale] = useState(1);
+  const zoomTransform = useSharedValue(RESET_VIDEO_ZOOM);
+  const zoomTransformRef = useRef(RESET_VIDEO_ZOOM);
+  const zoomStyle = useAnimatedStyle((): ViewStyle => {
+    const { x, y, scale } = zoomTransform.value;
+    return { transform: [{ translateX: x }, { translateY: y }, { scale }] };
+  });
+  const updateZoomTransform = useCallback((next: VideoZoomTransform) => {
+    const previous = zoomTransformRef.current;
+    if (next.scale === previous.scale && next.x === previous.x && next.y === previous.y) return;
+    zoomTransformRef.current = next;
+    zoomTransform.value = next;
+  }, [zoomTransform]);
+  const resetZoom = useCallback(() => {
+    updateZoomTransform(RESET_VIDEO_ZOOM);
+    setZoomScale(1);
+  }, [updateZoomTransform]);
   const [utilityRailExpanded, setUtilityRailExpanded] = useState(false);
   const [quickActionsExpanded, setQuickActionsExpanded] = useState(false);
   const [propertiesPanelVisible, setPropertiesPanelVisible] = useState(false);
@@ -547,7 +557,6 @@ export default function PlayerScreen() {
   const [showUpNextPopup, setShowUpNextPopup] = useState(false);
   const [showDiscoveryHints, setShowDiscoveryHints] = useState(false);
   const [autoPlayCountdown, setAutoPlayCountdown] = useState<number | null>(null);
-  const [autoPlayTarget, setAutoPlayTarget] = useState<VideoItem | null>(null);
   const [holdSpeedSession, setHoldSpeedSession] = useState<string | null>(null);
   const [activeGestureMode, setActiveGestureMode] = useState<GestureMode | null>(null);
   const gestureBarHideRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -593,23 +602,27 @@ export default function PlayerScreen() {
   const lastSavedPosition = useRef(0);
   const completionHandledVideoId = useRef<string | null>(null);
   const playbackErrorHandledVideoId = useRef<string | null>(null);
-  const wasPlayingRef = useRef(false);
   const autoPlayCountdownActiveRef = useRef(false);
   const videoRef = useRef<VideoSurfaceRef | null>(null);
   const playerRef = useRef<VideoPlayerShim | null>(null);
   const queueListRef = useRef<FlatList<(typeof videos)[number]> | null>(null);
   const orientationManagedRef = useRef(false);
-  const autoPlayCountdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [queueOrder, setQueueOrder] = useState<string[]>([]);
+  const [privateFolders, setPrivateFolders] = useState<Set<string> | null>(null);
+  const failedQueueIds = useRef(new Set<string>());
+  const advancingQueue = useRef(false);
+  const requestedQueueItem = useRef<string | null>(null);
+  const autoAdvanceEnabled = settings.videoAutoAdvance ?? settings.autoPlay;
   const discoveryHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hideDiscoveryHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backgroundHandoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const volumeBoostRef = useRef(1);
   const currentIndexRef = useRef(-1);
   const videoQueueRef = useRef<VideoItem[]>([]);
-  const [folderQueueVideos, setFolderQueueVideos] = useState<VideoItem[]>([]);
+  const [folderQueue, setFolderQueue] = useState<{ folder: string; items: VideoItem[] } | null>(null);
   const pendingSeekAbsoluteRef = useRef<number | null>(null);
   const panOffsetRef = useRef({ x: 0, y: 0 });
-  const navigateToVideoRef = useRef<((v: any, dir: any) => void) | null>(null);
+  const navigateToVideoRef = useRef<((item: VideoItem, direction: "next" | "prev", automatic?: boolean) => void) | null>(null);
   const validatedPlaybackUriRef = useRef<string | null>(null);
   const transitionProgress = useRef(new Animated.Value(1)).current;
 
@@ -685,7 +698,6 @@ export default function PlayerScreen() {
     startVolume: 1,
     startBrightness: 0.5,
   });
-  const pinchGestureRef = useRef({ active: false, startDistance: 0, startScale: MIN_PINCH_SCALE, hasChanged: false });
   nightModeRef.current = nightMode;
   const videoWrapperProps = Platform.OS === "web" ? {} : { pointerEvents: "none" as const };
 
@@ -805,21 +817,39 @@ export default function PlayerScreen() {
     return [video, ...videos];
   }, [video, videos]);
   useEffect(() => {
-    if (!routeFolder) {
-      setFolderQueueVideos([]);
-      return;
+    let current = true;
+    setFolderQueue(null);
+    setQueueOrder([]);
+    if (routeFolder) {
+      void getVideosByFolder(routeFolder).then(items => {
+        if (current) setFolderQueue({ folder: routeFolder, items });
+      }).catch(() => undefined);
     }
-    getVideosByFolder(routeFolder)
-      .then((items) => setFolderQueueVideos(items.filter((i) => i.mediaType !== "audio")))
-      .catch(() => {});
+    return () => { current = false; };
   }, [routeFolder]);
 
+  useEffect(() => {
+    let generation = 0;
+    const refreshPrivacy = () => {
+      const request = ++generation;
+      setPrivateFolders(null);
+      void getPrivateFolderNames().then(folders => {
+        if (request === generation) setPrivateFolders(folders);
+      }).catch(() => undefined);
+    };
+    refreshPrivacy();
+    const unsubscribe = navigation.addListener("focus", refreshPrivacy);
+    return () => {
+      generation += 1;
+      unsubscribe();
+    };
+  }, [navigation]);
+
   const videoQueue = useMemo(() => {
-    if (routeFolder && folderQueueVideos.length > 0) {
-      return folderQueueVideos;
-    }
-    return hydratedVideos.filter((item) => item.mediaType !== "audio");
-  }, [hydratedVideos, routeFolder, folderQueueVideos]);
+    if (!privateFolders || privateFolders.has(video?.folder ?? "")) return [];
+    const items = routeFolder ? (folderQueue?.folder === routeFolder ? folderQueue.items : []) : hydratedVideos;
+    return orderVideoQueue(items, privateFolders, queueOrder);
+  }, [folderQueue, hydratedVideos, privateFolders, queueOrder, routeFolder, video?.folder]);
   const audioQueue = useMemo(() => hydratedVideos.filter((item) => item.mediaType === "audio"), [hydratedVideos]);
   const mediaType = video?.mediaType ?? "video";
   const isAudioMode = mediaType === "audio";
@@ -832,6 +862,12 @@ export default function PlayerScreen() {
   const isLandscapeLayout = viewport.width > viewport.height;
   const previousVideo = currentIndex > 0 ? videoQueue[currentIndex - 1] : null;
   const nextVideo = currentIndex >= 0 && currentIndex < videoQueue.length - 1 ? videoQueue[currentIndex + 1] : null;
+  const autoplayTarget = autoPlayCountdown !== null && videoId
+    ? nextQueuedVideo(videoQueue, videoId, loopMode === "all", failedQueueIds.current)
+    : null;
+  const recoveryQueueTarget = playbackStartupError && videoId
+    ? nextQueuedVideo(videoQueue, videoId, loopMode === "all", failedQueueIds.current)
+    : null;
   const portraitUpNextTotalCount = videoQueue.length;
   const defaultUpNextLandscapePage = currentIndex >= 0 ? Math.floor(currentIndex / UP_NEXT_LANDSCAPE_PAGE_SIZE) : 0;
   const landscapeUpNextPageCount = Math.ceil(videoQueue.length / UP_NEXT_LANDSCAPE_PAGE_SIZE);
@@ -917,21 +953,19 @@ export default function PlayerScreen() {
       }
     }
   };
-  const decoderViewType = Platform.OS === "android" ? (decoderMode === "hw" ? ViewType.TEXTURE : ViewType.SURFACE) : undefined;
+  const decoderViewType = Platform.OS === "android" ? ViewType.TEXTURE : undefined;
   currentIndexRef.current = currentIndex;
   videoQueueRef.current = videoQueue;
-  const videoFrameStyle = useMemo(() => {
-    if (isAudioMode || contentFitMode === "cover" || contentFitMode === "fill" || !activeAspectRatio || viewport.width <= 0 || viewport.height <= 0) {
-      return StyleSheet.absoluteFillObject;
-    }
-    const viewportRatio = viewport.width / viewport.height;
-    if (viewportRatio > activeAspectRatio) {
-      const height = viewport.height;
-      return { width: height * activeAspectRatio, height };
-    }
-    const width = viewport.width;
-    return { width, height: width / activeAspectRatio };
-  }, [activeAspectRatio, contentFitMode, isAudioMode, viewport.height, viewport.width]);
+  const videoFrame = getVideoFrame(
+    { width: effectiveViewportWidth, height: effectiveViewportHeight },
+    contentFitMode,
+    isAudioMode ? null : activeAspectRatio,
+    videoNaturalSize ? videoNaturalSize.height / PixelRatio.get() : undefined,
+  );
+  useLayoutEffect(resetZoom, [
+    resetZoom, videoId, playbackUri, contentFitMode, forcedAspectRatio, videoFrame.width, videoFrame.height,
+    effectiveViewportWidth, effectiveViewportHeight,
+  ]);
 
   useEffect(() => {
     if (!video || !isAudioMode) return;
@@ -1000,11 +1034,10 @@ export default function PlayerScreen() {
   }, [settings.loopMode]);
 
   useEffect(() => {
-    setContentFitMode(initialPlayerFitFromSetting(settings.videoSizeMode));
+    setContentFitMode(fitFromSetting(settings.videoSizeMode));
   }, [settings.videoSizeMode]);
 
   useEffect(() => {
-    setZoomScale(MIN_PINCH_SCALE);
     setVideoNaturalSize(null);
     setSubtitleTracks([]);
     setChapterMetadata(null);
@@ -1024,12 +1057,6 @@ export default function PlayerScreen() {
     setResumeCheckPending(Boolean(videoId && settings.rememberPosition));
     hasRestoredPosition.current = false;
     lastSavedPosition.current = 0;
-    pinchGestureRef.current = {
-      active: false,
-      startDistance: 0,
-      startScale: MIN_PINCH_SCALE,
-      hasChanged: false,
-    };
   }, [settings.rememberPosition, updateAbRepeat, videoId]);
 
   useEffect(() => {
@@ -1258,10 +1285,10 @@ export default function PlayerScreen() {
   useEffect(() => {
     autoPlayCountdownActiveRef.current = autoPlayCountdown !== null;
     if (autoPlayCountdown === null) return;
-    if (autoPlayCountdown <= 0) {
-      const target = autoPlayTarget ?? nextVideo;
-      if (target) navigateToVideoRef.current?.(target, "next");
-      setAutoPlayTarget(null);
+    if (!autoAdvanceEnabled || !autoplayTarget || autoPlayCountdown <= 0) {
+      if (autoAdvanceEnabled && autoplayTarget && autoPlayCountdown <= 0 && AppState.currentState === "active") {
+        navigateToVideoRef.current?.(autoplayTarget, "next", true);
+      }
       setAutoPlayCountdown(null);
       return;
     }
@@ -1269,7 +1296,7 @@ export default function PlayerScreen() {
       setAutoPlayCountdown((prev) => (prev !== null ? prev - 1 : null));
     }, 1000);
     return () => clearTimeout(timer);
-  }, [autoPlayCountdown, autoPlayTarget, nextVideo]);
+  }, [autoAdvanceEnabled, autoPlayCountdown, autoplayTarget]);
 
   useEffect(() => {
     if (!nextVideo || isAudioMode || !isPlaying) {
@@ -1325,6 +1352,7 @@ export default function PlayerScreen() {
 
       if (mode === "startOver" && videoId) {
         await clearPlaybackProgress(videoId);
+        if (!isCurrentPlaybackSession()) return;
       }
 
       try {
@@ -1354,6 +1382,7 @@ export default function PlayerScreen() {
       clearPlaybackProgress,
       clearReleasedPlayer,
       duration,
+      isCurrentPlaybackSession,
       player,
       resumePrompt,
       settings.autoPlay,
@@ -1766,6 +1795,14 @@ export default function PlayerScreen() {
       const nextPlaying = !isPlaying;
       setIsPlaying(nextPlaying);
       if (nextPlaying) {
+        autoPlayCountdownActiveRef.current = false;
+        setAutoPlayCountdown(null);
+        if (videoId && completionHandledVideoId.current === videoId) {
+          completionHandledVideoId.current = null;
+          pendingSeekAbsoluteRef.current = clipStartOffset;
+          player.currentTime = clipStartOffset;
+          setPosition(0);
+        }
         setPlayerSession(player, videoId ?? null);
         void PlayerManager.playVideo();
         player.play();
@@ -1775,7 +1812,7 @@ export default function PlayerScreen() {
     } catch (e) {
       console.error("Play/Pause failed:", e);
     }
-  }, [player, isPlaying, videoId]);
+  }, [clipStartOffset, isLocked, player, isPlaying, videoId]);
 
   const clearSeekPreview = useCallback(() => {
     if (gestureFrame.current !== null) {
@@ -2001,56 +2038,21 @@ export default function PlayerScreen() {
       return;
     }
 
-    const nextMode: ContentFitMode =
-      contentFitMode === "contain"
-        ? "cover"
-        : contentFitMode === "cover"
-          ? "fill"
-          : "contain";
-
+    const nextMode = FIT_MODES[(FIT_MODES.indexOf(contentFitMode) + 1) % FIT_MODES.length];
     setContentFitMode(nextMode);
     void updateSettings({ videoSizeMode: settingFromFit(nextMode) });
-    showHud(
-      "seek",
-      nextMode === "contain"
-        ? "Fit mode"
-        : nextMode === "cover"
-          ? "Expand mode"
-          : "Stretch mode",
-      nextMode === "contain" ? 0.33 : nextMode === "cover" ? 0.66 : 1
-    );
+    showHud("seek", FIT_LABELS[nextMode], 0.5);
   }, [contentFitMode, isAudioMode, showHud, updateSettings]);
 
-  const handleSetZoomScale = useCallback(
-    (nextScale: number) => {
-      if (isAudioMode) return;
-      const clampedScale = clamp(nextScale, MIN_PINCH_SCALE, MAX_PINCH_SCALE);
-      setZoomScale(clampedScale);
-      showHud(
-        "zoom",
-        clampedScale <= MIN_PINCH_SCALE + 0.01
-          ? "Zoom reset"
-          : `Zoom ${clampedScale.toFixed(2)}x`,
-        (clampedScale - MIN_PINCH_SCALE) /
-        (MAX_PINCH_SCALE - MIN_PINCH_SCALE)
-      );
-    },
-    [isAudioMode, showHud]
-  );
-
   const handleZoomAction = useCallback(() => {
-    if (isAudioMode) {
-      showHud("seek", "Audio mode", 0.2);
-      return;
-    }
-
-    if (zoomScale > MIN_PINCH_SCALE + 0.01) {
-      handleSetZoomScale(MIN_PINCH_SCALE);
+    if (zoomTransformRef.current.scale > 1) {
+      resetZoom();
+      showHud("zoom", "Zoom reset", 0);
       return;
     }
 
     showHud("zoom", "Pinch with two fingers to zoom", 0.12);
-  }, [handleSetZoomScale, isAudioMode, showHud, zoomScale]);
+  }, [resetZoom, showHud]);
 
   const handleToggleUtilityRail = useCallback(() => {
     if (isLocked) return;
@@ -2353,11 +2355,8 @@ export default function PlayerScreen() {
   }, [showHud]);
 
   const handleCancelAutoPlay = useCallback(() => {
-    if (autoPlayCountdownTimerRef.current) {
-      clearInterval(autoPlayCountdownTimerRef.current);
-      autoPlayCountdownTimerRef.current = null;
-    }
-    setAutoPlayTarget(null);
+    advancingQueue.current = false;
+    autoPlayCountdownActiveRef.current = false;
     setAutoPlayCountdown(null);
   }, []);
 
@@ -2428,8 +2427,14 @@ export default function PlayerScreen() {
   }, [transitionProgress]);
 
   const handleNavigateToVideo = useCallback(
-    (targetVideo: typeof video, direction: "next" | "prev") => {
-      if (!targetVideo || !videoId || !player) return;
+    (targetVideo: typeof video, direction: "next" | "prev", automatic = false) => {
+      if (!targetVideo || !videoId || !player || targetVideo.id === videoId || requestedQueueItem.current ||
+          !videoQueueRef.current.some(item => item.id === targetVideo.id)) return;
+      requestedQueueItem.current = targetVideo.id;
+      if (!automatic) failedQueueIds.current.clear();
+      advancingQueue.current = automatic;
+      autoPlayCountdownActiveRef.current = false;
+      setAutoPlayCountdown(null);
 
       const currentPosition = Number.isFinite(player.currentTime)
         ? getRelativePlaybackPosition(
@@ -2439,7 +2444,7 @@ export default function PlayerScreen() {
         )
         : position;
 
-      if (settings.rememberPosition && currentPosition > 0) {
+      if (settings.rememberPosition && currentPosition > 0 && completionHandledVideoId.current !== videoId) {
         void updateLastPosition(
           videoId,
           currentPosition,
@@ -2448,7 +2453,16 @@ export default function PlayerScreen() {
       }
 
       runTransition(targetVideo.title, direction);
+      const shouldPlay = automatic || player.playing || settings.autoPlay;
       player.pause();
+      player._setCurrentTime(0);
+      player._setDuration(0);
+      setValidatedPlaybackUri(null);
+      setPlaybackStartupError(null);
+      setResumePrompt(null);
+      setResumeCheckPending(settings.rememberPosition);
+      setIsPlaying(shouldPlay);
+      if (shouldPlay) player.play();
       hasRestoredPosition.current = false;
       lastSavedPosition.current = 0;
       setPosition(0);
@@ -2462,10 +2476,12 @@ export default function PlayerScreen() {
       setTrimPanelVisible(false);
       setScreenshotPreview(null);
       if (screenshotTimer.current) clearTimeout(screenshotTimer.current);
+      setStoredVideo(targetVideo);
       setActiveVideoId(targetVideo.id);
     },
     [
       player,
+      settings.autoPlay,
       position,
       sourceDuration,
       duration,
@@ -2476,6 +2492,40 @@ export default function PlayerScreen() {
       videoId,
     ]
   );
+  useLayoutEffect(() => {
+    requestedQueueItem.current = null;
+    completionHandledVideoId.current = null;
+    playbackErrorHandledVideoId.current = null;
+    autoPlayCountdownActiveRef.current = false;
+    setAutoPlayCountdown(null);
+  }, [videoId]);
+
+  const completeQueuedVideo = useCallback(() => {
+    if (!videoId || !player || completionHandledVideoId.current === videoId) return;
+    completionHandledVideoId.current = videoId;
+    player.pause();
+    setIsPlaying(false);
+    lastSavedPosition.current = 0;
+    if (settings.rememberPosition) void clearPlaybackProgress(videoId);
+    if (!autoAdvanceEnabled || AppState.currentState !== "active") return;
+    const target = nextQueuedVideo(videoQueueRef.current, videoId, loopMode === "all", failedQueueIds.current);
+    if (!target) return;
+    autoPlayCountdownActiveRef.current = true;
+    setAutoPlayCountdown(5);
+  }, [autoAdvanceEnabled, clearPlaybackProgress, loopMode, player, settings.rememberPosition, videoId]);
+
+  useEffect(() => {
+    if (!playbackStartupError || !advancingQueue.current || !videoId) return;
+    advancingQueue.current = false;
+    failedQueueIds.current.add(videoId);
+    if (!autoAdvanceEnabled || AppState.currentState !== "active") return;
+    const target = nextQueuedVideo(videoQueueRef.current, videoId, loopMode === "all", failedQueueIds.current);
+    if (!target) return;
+    showHud("seek", "Skipped an unavailable video", 0.1);
+    autoPlayCountdownActiveRef.current = true;
+    setAutoPlayCountdown(2);
+  }, [autoAdvanceEnabled, loopMode, playbackStartupError, showHud, videoId]);
+
   // Keep the stable ref in sync so the countdown effect can call this safely
   navigateToVideoRef.current = handleNavigateToVideo;
 
@@ -2610,30 +2660,53 @@ export default function PlayerScreen() {
       const isActive = item.id === videoId;
 
       return (
-        <Pressable
-          onPress={() => handlePickUpcomingVideo(item)}
-          style={({ pressed }) => [
-            styles.upNextItem,
-            isActive ? styles.upNextItemActive : null,
-            pressed ? styles.upNextItemPressed : null,
-          ]}
-          disabled={isActive}
-        >
-          <View style={styles.upNextIndex}>
-            <Text style={styles.upNextIndexText}>{absoluteIndex + 1}</Text>
-          </View>
-          <View style={styles.upNextTextBlock}>
-            <Text style={styles.upNextItemTitle} numberOfLines={1}>
-              {item.title}
-            </Text>
-            <Text style={styles.upNextItemMeta} numberOfLines={1}>
-              {isActive ? "Now Playing" : item.folder || "Unknown folder"}  |  {formatDuration(item.duration)}
-            </Text>
-          </View>
-        </Pressable>
+        <View style={[styles.upNextItem, isActive && styles.upNextItemActive]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: isActive, selected: isActive }}
+            onPress={() => handlePickUpcomingVideo(item)}
+            style={({ pressed }) => [styles.queueItemButton, pressed && styles.upNextItemPressed]}
+            disabled={isActive}
+          >
+            <View style={styles.upNextIndex}>
+              <Text style={styles.upNextIndexText}>{absoluteIndex + 1}</Text>
+            </View>
+            <View style={styles.upNextTextBlock}>
+              <Text style={styles.upNextItemTitle} numberOfLines={1}>
+                {item.title}
+              </Text>
+              <Text style={styles.upNextItemMeta} numberOfLines={1}>
+                {isActive ? "Now Playing" : item.folder || "Unknown folder"}  |  {formatDuration(item.duration)}
+              </Text>
+            </View>
+          </Pressable>
+          {currentIndex >= 0 && absoluteIndex > currentIndex ? (
+            <View style={styles.queueReorderButtons}>
+              {([-1, 1] as const).map(offset => {
+                const disabled = absoluteIndex + offset <= currentIndex || absoluteIndex + offset >= videoQueue.length;
+                return (
+                  <Pressable
+                    key={offset}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Move ${item.title} ${offset < 0 ? "up" : "down"}`}
+                    accessibilityState={{ disabled }}
+                    disabled={disabled}
+                    onPress={() => {
+                      const order = moveUpcomingVideo(videoQueue, currentIndex, item.id, offset);
+                      if (order) setQueueOrder(order);
+                    }}
+                    style={styles.queueReorderButton}
+                  >
+                    <Feather name={offset < 0 ? "chevron-up" : "chevron-down"} size={18} color={disabled ? "#637181" : "#EAF6FF"} />
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
       );
     },
-    [handlePickUpcomingVideo, queueStartIndex, videoId]
+    [currentIndex, handlePickUpcomingVideo, queueStartIndex, videoId, videoQueue]
   );
 
   const handleClose = useCallback(() => {
@@ -2649,7 +2722,7 @@ export default function PlayerScreen() {
       ? getRelativePlaybackPosition(video, player.currentTime, sourceDuration || player.duration || duration)
       : position;
 
-    if (videoId && settings.rememberPosition && nextPosition > 0) {
+    if (videoId && settings.rememberPosition && nextPosition > 0 && completionHandledVideoId.current !== videoId) {
       void updateLastPosition(
         videoId,
         nextPosition,
@@ -2761,7 +2834,7 @@ export default function PlayerScreen() {
         setSourceDuration(previous => previous === nextSourceDuration ? previous : nextSourceDuration);
         setIsPlaying(previous => previous === nextIsPlaying ? previous : nextIsPlaying);
 
-        if (videoId && settings.rememberPosition && nextPosition > 0) {
+        if (videoId && settings.rememberPosition && nextPosition > 0 && completionHandledVideoId.current !== videoId) {
           if (Math.abs(nextPosition - lastSavedPosition.current) >= 2) {
             lastSavedPosition.current = nextPosition;
             void updateLastPosition(videoId, nextPosition, nextDuration);
@@ -2770,18 +2843,12 @@ export default function PlayerScreen() {
 
         const activeRange = abRepeatRef.current;
         if (activeRange?.b != null && activeRange.session === trackSheetSession && AppState.currentState === "active") {
-          wasPlayingRef.current = nextIsPlaying;
           return; // A–B repeat owns completion while active.
         }
 
         const clipReachedEnd =
           clipEndPosition !== null &&
           nextAbsolutePosition >= Math.max(clipEndPosition - 0.2, clipStartOffset);
-        const sourceReachedEnd =
-          clipEndPosition === null &&
-          nextSourceDuration > 0 &&
-          nextAbsolutePosition >= Math.max(nextSourceDuration - 0.35, 0);
-
         if (video?.isClip && clipReachedEnd && (settings.loopMode === "one" || (settings.loopMode === "all" && videoQueueRef.current.length <= 1))) {
           player.currentTime = clipStartOffset;
           if (!player.playing) {
@@ -2790,36 +2857,18 @@ export default function PlayerScreen() {
           setPosition(0);
           setIsPlaying(true);
           completionHandledVideoId.current = null;
-          wasPlayingRef.current = true;
           return;
         }
 
         if (
           videoId &&
-          (clipReachedEnd || (wasPlayingRef.current && !nextIsPlaying && sourceReachedEnd)) &&
+          clipReachedEnd &&
           completionHandledVideoId.current !== videoId &&
           !autoPlayCountdownActiveRef.current
         ) {
-          completionHandledVideoId.current = videoId;
-          lastSavedPosition.current = 0;
-
-          if (settings.rememberPosition) {
-            void clearPlaybackProgress(videoId);
-          }
-
-          const loopFirstVideo = settings.loopMode === "all" && videoQueueRef.current.length > 1
-            ? videoQueueRef.current[0]
-            : null;
-          const advanceTarget = nextVideo ?? loopFirstVideo;
-          if (advanceTarget) {
-            handleNavigateToVideo(advanceTarget, "next");
-          } else if (settings.loopMode !== "one" && settings.loopMode !== "all") {
-            player.pause();
-            navigation.goBack();
-          }
+          completeQueuedVideo();
         }
 
-        wasPlayingRef.current = nextIsPlaying;
       } catch {
         clearReleasedPlayer(player);
         // Ignore transient player read errors while the source is mounting.
@@ -2828,10 +2877,8 @@ export default function PlayerScreen() {
 
     return () => clearInterval(interval);
   }, [
-    handleNavigateToVideo,
-    nextVideo,
+    completeQueuedVideo,
     player,
-    navigation,
     trackSheetSession,
     seekPreviewPosition,
     clipEndPosition,
@@ -2839,14 +2886,13 @@ export default function PlayerScreen() {
     settings.loopMode,
     settings.rememberPosition,
     updateLastPosition,
-    clearPlaybackProgress,
     video,
     videoId,
     clearReleasedPlayer,
   ]);
 
   const playerGesture = usePlayerGestures({
-    sessionKey: trackSheetSession,
+    sessionKey: JSON.stringify([trackSheetSession, contentFitMode, forcedAspectRatio]),
     enabled: !timelineScrubbing,
     locked: isLocked,
     isAudioMode,
@@ -2856,9 +2902,8 @@ export default function PlayerScreen() {
     position: seekPreviewPosition ?? position,
     volume,
     brightness: brightnessLevel,
-    zoomScale,
-    minZoom: MIN_PINCH_SCALE,
-    maxZoom: MAX_PINCH_SCALE,
+    frameWidth: videoFrame.width,
+    frameHeight: videoFrame.height,
     activationDistance: GESTURE_ACTIVATION_DISTANCE,
     edgeRatio: DOUBLE_TAP_EDGE_RATIO,
     verticalSensitivityPx: VERTICAL_GESTURE_SENSITIVITY_PX,
@@ -2884,7 +2929,9 @@ export default function PlayerScreen() {
     },
     onVolumeChange: handleSetVolume,
     onBrightnessChange: handleSetBrightness,
-    onZoomChange: handleSetZoomScale,
+    getZoomTransform: () => zoomTransformRef.current,
+    onZoomChange: updateZoomTransform,
+    onZoomEnd: () => setZoomScale(zoomTransformRef.current.scale),
     onModeChange: (mode) => {
       if (gestureBarHideRef.current) {
         clearTimeout(gestureBarHideRef.current);
@@ -3069,7 +3116,7 @@ const displayedPosition = seekPreviewPosition ?? position;
       ? ["Audio mode"]
       : [
         video.isClip ? "Saved clip" : "Full source",
-        zoomScale > MIN_PINCH_SCALE + 0.01
+        zoomScale > 1
           ? `Zoom ${zoomScale.toFixed(2)}x`
           : "Pinch zoom ready",
         contentFitMode === "contain"
@@ -3131,15 +3178,7 @@ const displayedPosition = seekPreviewPosition ?? position;
             ]}
             {...videoWrapperProps}
           >
-          <View
-            style={[
-              styles.videoFrame,
-              videoFrameStyle,
-              zoomScale > MIN_PINCH_SCALE + 0.001
-                ? { transform: [{ scale: zoomScale }] }
-                : null,
-            ]}
-          >
+          <ReAnimated.View style={[styles.videoFrame, videoFrame, zoomStyle]}>
             {videoSource ? <VideoSurface
               key={trackSheetSession}
               engine={useLibVlc ? "libvlc" : "media3"}
@@ -3164,7 +3203,7 @@ const displayedPosition = seekPreviewPosition ?? position;
                 StyleSheet.absoluteFill,
                 isAudioMode ? styles.hiddenMediaView : null,
               ]}
-              resizeMode={contentFitMode === "cover" ? "cover" : contentFitMode === "fill" ? "stretch" : "contain"}
+              resizeMode={contentFitMode === "cover" ? "cover" : contentFitMode === "fill" || forcedAspectRatio ? "stretch" : "contain"}
               controls={false}
               fullscreen={false}
               paused={
@@ -3198,6 +3237,10 @@ const displayedPosition = seekPreviewPosition ?? position;
               }}
               onProgress={(data) => {
                 if (!isCurrentPlaybackSession()) return;
+                if (data.currentTime > 0) {
+                  if (advancingQueue.current) advancingQueue.current = false;
+                  if (videoId) failedQueueIds.current.delete(videoId);
+                }
                 try {
                   const shim = playerRef.current as any;
                   if (shim) {
@@ -3280,33 +3323,13 @@ const displayedPosition = seekPreviewPosition ?? position;
                 if (abRepeatRef.current?.b != null && abRepeatRef.current.session === trackSheetSession) {
                   updateAbRepeat(null);
                   completionHandledVideoId.current = videoId ?? null;
-                  wasPlayingRef.current = false;
                   playerRef.current?.pause();
                   setIsPlaying(false);
                   showHud("seek", "A–B repeat stopped at end of media", 0.1);
                   return;
                 }
-                try {
-                  const shim = playerRef.current as any;
-                  if (shim) shim._setPlaying?.(false);
-                  setIsPlaying(false);
-                  // loop-one and loop-all with single video use native repeat — just reset guard
-                  if (loopMode === "one" || (loopMode === "all" && videoQueueRef.current.length <= 1)) {
-                    completionHandledVideoId.current = null;
-                    return;
-                  }
-                  // loop-all wraps to first video when at end of queue
-                  const loopFirstVideo = loopMode === "all" && !nextVideo && videoQueueRef.current.length > 1
-                    ? videoQueueRef.current[0]
-                    : null;
-                  const autoTarget = nextVideo ?? loopFirstVideo;
-                  if (autoTarget) {
-                    setAutoPlayTarget(autoTarget);
-                    setAutoPlayCountdown(5);
-                  }
-                } catch (e) {
-                  console.error("End handling failed:", e);
-                }
+                if (loopMode === "one" || (loopMode === "all" && videoQueueRef.current.length <= 1)) return;
+                completeQueuedVideo();
               }}
               onLoad={(data) => {
                 if (!isCurrentPlaybackSession()) return;
@@ -3362,10 +3385,6 @@ const displayedPosition = seekPreviewPosition ?? position;
                       if (videoId && !isAudioMode && (video?.videoWidth !== width || video?.videoHeight !== height)) {
                         void saveVideoDimensions(videoId, width, height).catch(error => console.warn("Video metadata save failed", error));
                       }
-                      // Auto-stretch landscape videos for full-screen cinematic playback
-                      if (width > height) {
-                        setContentFitMode("cover");
-                      }
                     }
                   }
                 } catch (e) {
@@ -3384,7 +3403,7 @@ const displayedPosition = seekPreviewPosition ?? position;
                 );
               }}
             /> : null}
-          </View>
+          </ReAnimated.View>
           {/* Native device brightness handles dimming entirely */}
         </View>
         {isAudioMode ? (
@@ -3448,6 +3467,18 @@ const displayedPosition = seekPreviewPosition ?? position;
                 }}
               >
                 <Text style={styles.playerStateButtonText}>Try Media3</Text>
+              </Pressable>
+            ) : null}
+            {recoveryQueueTarget && autoPlayCountdown === null ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  if (videoId) failedQueueIds.current.add(videoId);
+                  handleNavigateToVideo(recoveryQueueTarget, "next", true);
+                }}
+                style={styles.playerStateButton}
+              >
+                <Text style={styles.playerStateButtonText}>Skip to next video</Text>
               </Pressable>
             ) : null}
             {playbackStartupError ? (
@@ -3657,9 +3688,18 @@ const displayedPosition = seekPreviewPosition ?? position;
           <View style={styles.upNextCard}>
             <View style={styles.upNextHeader}>
               <Text style={styles.upNextTitle}>Queue</Text>
-              <Text style={styles.upNextCount}>
-                {Math.max(currentIndex + 1, 1)}/{videoQueue.length}
-              </Text>
+              <Pressable
+                accessibilityRole="switch"
+                accessibilityLabel="Queue autoplay"
+                accessibilityState={{ checked: autoAdvanceEnabled }}
+                onPress={() => {
+                  if (autoAdvanceEnabled) handleCancelAutoPlay();
+                  void updateSettings({ videoAutoAdvance: !autoAdvanceEnabled });
+                }}
+                style={styles.queueAutoplayButton}
+              >
+                <Text style={styles.upNextCount}>Autoplay {autoAdvanceEnabled ? "on" : "off"}</Text>
+              </Pressable>
             </View>
             <FlatList
               ref={queueListRef}
@@ -4060,6 +4100,7 @@ const displayedPosition = seekPreviewPosition ?? position;
         onMarkAbEnd={abSupported && currentAb ? () => markAbPoint("b") : undefined}
         onClearAb={currentAb ? () => updateAbRepeat(null) : undefined}
         onToggleContentFit={handleToggleContentFit}
+        fitLabel={FIT_LABELS[contentFitMode]}
         onToggleUtilityRail={handleToggleUtilityRail}
         onToggleQuickActions={handleToggleQuickActions}
         onToggleProperties={handleTogglePropertiesPanel}
@@ -4078,7 +4119,7 @@ const displayedPosition = seekPreviewPosition ?? position;
         onConvertAudioAction={!isAudioMode ? handleOpenAudioConversion : undefined}
         onScreenshot={handleScreenshot}
         trimLabel={video.isClip ? "Trim Again" : "Trim"}
-        zoomLabel={zoomScale > MIN_PINCH_SCALE + 0.01 ? "Reset Zoom" : "Pinch Zoom"}
+        zoomLabel={zoomScale > 1 ? "Reset Zoom" : "Pinch Zoom"}
         onZoomAction={!isAudioMode ? handleZoomAction : undefined}
         onClose={handleClose}
         onPrev={previousVideo ? handlePrev : undefined}
@@ -4093,6 +4134,9 @@ const displayedPosition = seekPreviewPosition ?? position;
         sleepTimerRemaining={sleepTimerRemaining}
         onSetSleepTimer={handleSetSleepTimer}
         seekPreviewPosition={seekPreviewPosition}
+        seekPreviewSource={isAudioMode ? undefined : validatedPlaybackUri}
+        seekPreviewOffset={clipStartOffset}
+        chapters={chapters}
         forcedAspectRatio={forcedAspectRatio}
         onSetAspectRatio={!isAudioMode ? handleSetForcedAspectRatio : undefined}
       />
@@ -4118,12 +4162,12 @@ const displayedPosition = seekPreviewPosition ?? position;
       ) : null}
 
       {/* Continuous play countdown overlay */}
-      {autoPlayCountdown !== null && (autoPlayTarget ?? nextVideo) ? (
+      {autoPlayCountdown !== null && autoplayTarget ? (
         <View pointerEvents="box-none" style={styles.countdownOverlay}>
           <View style={styles.countdownCard}>
             <Text style={styles.countdownLabel}>Playing next in</Text>
             <Text style={styles.countdownNumber}>{autoPlayCountdown}</Text>
-            <Text style={styles.countdownTitle} numberOfLines={1}>{(autoPlayTarget ?? nextVideo)!.title}</Text>
+            <Text style={styles.countdownTitle} numberOfLines={1}>{autoplayTarget.title}</Text>
             <Pressable
               onPress={() => { handleCancelAutoPlay(); }}
               style={({ pressed }) => [styles.countdownCancelBtn, pressed && { opacity: 0.7 }]}
@@ -4758,6 +4802,10 @@ const styles = StyleSheet.create({
     minHeight: 68,
     backgroundColor: "rgba(255,255,255,0.05)",
   },
+  queueItemButton: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 },
+  queueReorderButtons: { flexDirection: "row" },
+  queueReorderButton: { width: 44, height: 44, justifyContent: "center", alignItems: "center" },
+  queueAutoplayButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 8 },
   upNextItemActive: {
     backgroundColor: "rgba(111,96,255,0.22)",
     borderWidth: 1,

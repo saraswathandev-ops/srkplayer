@@ -163,6 +163,12 @@ export async function getFolderCount(query = "") {
   return result?.count ?? 0;
 }
 
+export async function getPrivateFolderNames() {
+  await initDB();
+  const rows = await db.getAllAsync<{ name: string }>("SELECT name FROM Folders WHERE isPrivate = 1", []);
+  return new Set(rows.map(row => row.name));
+}
+
 export async function getFolderById(id: string) {
   await initDB();
   const row = await db.getFirstAsync<FolderRow>(

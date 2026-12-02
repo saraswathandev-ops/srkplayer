@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { AppState } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
+import { anchorVideoPinch, boundVideoZoom, type VideoZoomTransform } from "@/features/playback/videoZoom";
 
 type GestureMode = "volume" | "brightness" | "seek" | "zoom";
 type PanMode = Exclude<GestureMode, "zoom">;
@@ -35,9 +36,8 @@ type UsePlayerGesturesOptions = {
   position: number;
   volume: number;
   brightness: number;
-  zoomScale: number;
-  minZoom: number;
-  maxZoom: number;
+  frameWidth: number;
+  frameHeight: number;
   activationDistance?: number;
   edgeRatio?: number;
   verticalSensitivityPx?: number;
@@ -48,7 +48,9 @@ type UsePlayerGesturesOptions = {
   onSeekPreview?: (position: number, direction: "forward" | "rewind") => void;
   onVolumeChange: (value: number) => void;
   onBrightnessChange: (value: number) => void;
-  onZoomChange: (value: number) => void;
+  getZoomTransform: () => VideoZoomTransform;
+  onZoomChange: (transform: VideoZoomTransform) => void;
+  onZoomEnd: () => void;
   onModeChange?: (mode: GestureMode | null) => void;
   onHoldSpeedChange?: (active: boolean) => void;
 };
@@ -84,8 +86,8 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
     isAudioMode,
     viewportWidth,
     viewportHeight,
-    minZoom,
-    maxZoom,
+    frameWidth,
+    frameHeight,
     activationDistance = 12,
     edgeRatio = 0.32,
     verticalSensitivityPx = 260,
@@ -93,15 +95,25 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
 
   const latest = useRef(options);
   latest.current = options;
-  const pinchStart = useRef(minZoom);
 
   const { gesture, startGestureLifecycle } = useMemo(() => {
     let panState: PanState | null = null;
+    let pinchStart: { transform: VideoZoomTransform; focal: { x: number; y: number } } | null = null;
+    let zoomPanStart: VideoZoomTransform | null = null;
     let holdEligible = false;
     let holdSpeedActive = false;
     let active = false;
     let foreground = false;
     const canPan = () => active && foreground && enabled && !locked;
+    const viewport = { width: viewportWidth, height: viewportHeight };
+    const frame = { width: frameWidth, height: frameHeight };
+    const finishZoom = () => {
+      if (!pinchStart && !zoomPanStart) return;
+      pinchStart = null;
+      zoomPanStart = null;
+      latest.current.onZoomEnd();
+      latest.current.onModeChange?.(null);
+    };
     const finishHold = () => {
       holdEligible = false;
       if (!holdSpeedActive) return;
@@ -216,20 +228,57 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
     const pinch = Gesture.Pinch()
       .enabled(enabled && !locked && !isAudioMode)
       .runOnJS(true)
-      .onBegin(() => {
-        pinchStart.current = latest.current.zoomScale;
+      .onTouchesDown(event => {
+        if (pinchStart && event.numberOfTouches > 2) finishZoom();
+      })
+      .onStart(({ focalX, focalY, numberOfPointers }) => {
+        if (!canPan() || numberOfPointers !== 2 || !Number.isFinite(focalX) || !Number.isFinite(focalY)) return;
+        finishPan(false);
+        finishHold();
+        zoomPanStart = null;
+        pinchStart = { transform: latest.current.getZoomTransform(), focal: { x: focalX, y: focalY } };
         latest.current.onModeChange?.("zoom");
       })
-      .onUpdate((event) => {
-        const next = clamp(
-          pinchStart.current * event.scale,
-          minZoom,
-          maxZoom,
-        );
-        latest.current.onZoomChange(next);
+      .onUpdate(({ focalX, focalY, scale, numberOfPointers }) => {
+        if (!canPan() || !pinchStart || numberOfPointers !== 2 ||
+            !Number.isFinite(focalX) || !Number.isFinite(focalY) || !Number.isFinite(scale)) return;
+        latest.current.onZoomChange(anchorVideoPinch(
+          pinchStart.transform, pinchStart.focal, { x: focalX, y: focalY }, scale, viewport, frame,
+        ));
       })
       .onFinalize(() => {
-        latest.current.onModeChange?.(null);
+        if (pinchStart) finishZoom();
+      });
+
+    const zoomPan = Gesture.Pan()
+      .enabled(enabled && !locked && !isAudioMode)
+      .minPointers(2)
+      .maxPointers(2)
+      .averageTouches(true)
+      .minDistance(activationDistance)
+      .runOnJS(true)
+      .onTouchesDown(event => {
+        if (zoomPanStart && event.numberOfTouches > 2) finishZoom();
+      })
+      .onStart(() => {
+        const transform = latest.current.getZoomTransform();
+        if (!canPan() || pinchStart || transform.scale <= 1) return;
+        finishPan(false);
+        finishHold();
+        zoomPanStart = transform;
+        latest.current.onModeChange?.("zoom");
+      })
+      .onUpdate(({ translationX, translationY, numberOfPointers }) => {
+        if (!canPan() || !zoomPanStart || numberOfPointers !== 2 ||
+            !Number.isFinite(translationX) || !Number.isFinite(translationY)) return;
+        latest.current.onZoomChange(boundVideoZoom({
+          scale: zoomPanStart.scale,
+          x: zoomPanStart.x + translationX,
+          y: zoomPanStart.y + translationY,
+        }, viewport, frame));
+      })
+      .onFinalize(() => {
+        if (zoomPanStart) finishZoom();
       });
 
     const longPress = Gesture.LongPress()
@@ -253,7 +302,7 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
     // Priority is intentional: pinch -> long press -> directional pan -> tap.
     // This prevents a multi-touch gesture from becoming a seek/volume swipe.
     return {
-      gesture: Gesture.Exclusive(pinch, longPress, pan, tap),
+      gesture: Gesture.Exclusive(Gesture.Simultaneous(pinch, zoomPan), longPress, pan, tap),
       startGestureLifecycle: () => {
         active = true;
         foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
@@ -262,6 +311,7 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
           if (!foreground) {
             finishPan(false);
             finishHold();
+            finishZoom();
           }
         });
         return () => {
@@ -269,6 +319,7 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
           subscription.remove();
           finishPan(false);
           finishHold();
+          finishZoom();
         };
       },
     };
@@ -278,8 +329,8 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
     enabled,
     isAudioMode,
     locked,
-    maxZoom,
-    minZoom,
+    frameHeight,
+    frameWidth,
     sessionKey,
     viewportHeight,
     viewportWidth,
