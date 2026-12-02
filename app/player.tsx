@@ -15,7 +15,7 @@ import ReAnimated, {
   withTiming,
 } from "react-native-reanimated";
 import { useNavigation, useRoute } from "@react-navigation/native";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -69,6 +69,7 @@ import { type VideoItem } from "@/types/player";
 import { formatDuration } from "@/utils/formatters";
 import { getThumbnailUri } from "@/utils/thumbnailSource";
 import { log } from "@/utils/logger";
+import { parseHttpsStreamUrl } from "@/services/networkStream";
 import {
   getPlayerBrightness,
   resetBrightnessGestureThrottle,
@@ -84,7 +85,6 @@ import {
   MIN_RESUME_POSITION_SECONDS,
 } from "@/services/playbackProgressService";
 import { getVideosByFolder, saveVideoDimensions } from "@/services/videoService";
-import { parseHttpsStreamUrl } from "@/services/networkStream";
 import { cancelVideoToAudioConversion, convertVideoToAudio, type AudioConversionFormat } from "@/services/videoAudioConversion";
 
 const L = log('VideoPlayer');
@@ -873,7 +873,7 @@ export default function PlayerScreen() {
     setIsBuffering(false);
     setPlaybackStartupError(message);
   }, [stopStreamStartupTimer]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!streamVideo || !validatedPlaybackUri) return;
     streamStartupTimer.current = setTimeout(
       () => failStream("The stream took too long to open. Check the connection and try again."),
