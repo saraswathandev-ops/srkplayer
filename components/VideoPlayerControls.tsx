@@ -22,6 +22,7 @@ import { PlayerControlSheet, type PlayerControlAction } from "@/components/playe
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useSeekPreviewFrame } from "@/features/playback/hooks/useSeekPreviewFrame";
 import type { VideoChapter } from "@/components/player/VideoSurface";
+import type { PlaybackCapabilities } from "@/features/playback/playbackSettings";
 
 const LOCK_HOLD_UNLOCK_MS = 1000;
 const TIMELINE_SEEK_STEP_SECONDS = 10;
@@ -50,6 +51,7 @@ type Props = {
   seekPreviewSource?: string | null;
   seekPreviewOffset?: number;
   chapters?: VideoChapter[];
+  capabilities: PlaybackCapabilities;
   forcedAspectRatio?: string | null;
   decoderMode?: string;
   resolutionLabel?: string;
@@ -98,7 +100,7 @@ type Props = {
   title: string;
   visible: boolean;
   sleepTimerRemaining: number | null;
-  onSetSleepTimer: (minutes: number | null) => void;
+  onOpenSleepTimer: () => void;
 };
 
 export function VideoPlayerControls({
@@ -120,6 +122,7 @@ export function VideoPlayerControls({
   seekPreviewSource,
   seekPreviewOffset = 0,
   chapters,
+  capabilities,
   forcedAspectRatio,
   decoderMode,
   resolutionLabel,
@@ -163,7 +166,7 @@ export function VideoPlayerControls({
   title,
   visible,
   sleepTimerRemaining,
-  onSetSleepTimer,
+  onOpenSleepTimer,
 }: Props) {
   const opacity = useSharedValue(visible ? 1 : 0);
   const overlayAnimation = useAnimatedStyle(() => ({ opacity: opacity.value }));
@@ -367,8 +370,10 @@ export function VideoPlayerControls({
       key: "seek-step", title: "Seek step", value: fineSeek ? "Fine · 1 second" : "Quick · 10 seconds",
       onPress: () => setFineSeek(current => !current), active: fineSeek,
     });
-    if (onOpenChapters) add("Playback", {
-      key: "chapters", title: "Chapters", value: chapterLabel || "Jump to chapter", onPress: () => triggerAction(onOpenChapters),
+    if (!isAudioMode) add("Playback", {
+      key: "chapters", title: "Chapters",
+      value: capabilities.chapters ?? chapterLabel ?? "Jump to chapter",
+      disabled: !onOpenChapters, onPress: () => triggerAction(onOpenChapters),
     });
     if (onMarkAbStart) {
       add("Playback", {
@@ -381,6 +386,11 @@ export function VideoPlayerControls({
       });
       if (onClearAb) add("Playback", {
         key: "ab-clear", title: "Clear A–B repeat", value: abEnd === undefined ? "Start marked" : "Repeat active", onPress: () => triggerAction(onClearAb),
+      });
+    } else if (!isAudioMode) {
+      add("Playback", {
+        key: "ab-unavailable", title: "A–B repeat", value: capabilities.abRepeat ?? undefined,
+        disabled: true, onPress: () => undefined,
       });
     }
     add("Audio & subtitles", {
@@ -400,6 +410,10 @@ export function VideoPlayerControls({
       active: nightMode,
     });
     if (!isAudioMode) {
+      add("Display", {
+        key: "screen-fit", title: "Screen fit", value: fitLabel,
+        onPress: () => triggerAction(onToggleContentFit),
+      });
       add("Display", {
         key: "orientation",
         title: "Orientation",
@@ -440,22 +454,24 @@ export function VideoPlayerControls({
         onPress: () => triggerAction(onCycleAudioTrack!),
       });
     }
-    if (!isAudioMode && onOpenSubtitles) {
+    if (!isAudioMode) {
       add("Audio & subtitles", {
         key: "subtitles",
         title: "Subtitles",
+        value: capabilities.subtitles ?? undefined,
+        disabled: !onOpenSubtitles,
         icon: <MaterialCommunityIcons name="subtitles-outline" size={19} color="#fff" />,
         onPress: () => triggerAction(onOpenSubtitles),
       });
     }
-    if (!isAudioMode && onCycleDecoderMode) {
+    if (!isAudioMode) {
       add("Playback", {
         key: "decoder",
         title: "Decoder",
         value: decoderMode,
-        icon: <MaterialCommunityIcons name="chip" size={19} color={decoderMode === "HW" || decoderMode === "HW+" ? "#FB923C" : "#fff"} />,
-        onPress: () => triggerAction(onCycleDecoderMode!),
-        active: decoderMode === "HW" || decoderMode === "HW+",
+        disabled: !onCycleDecoderMode,
+        icon: <MaterialCommunityIcons name="chip" size={19} color="#fff" />,
+        onPress: () => triggerAction(onCycleDecoderMode),
       });
     }
     if (!isAudioMode && onTrimAction) {
@@ -506,23 +522,17 @@ export function VideoPlayerControls({
         size={19}
         color={sleepTimerRemaining !== null ? "#FB923C" : "#fff"}
       />,
-      onPress: () => {
-        const options: (number | null)[] = [15, 30, 45, 60, null];
-        const cur = sleepTimerRemaining !== null ? Math.round(sleepTimerRemaining / 60) : null;
-        const idx = options.findIndex(o => o === cur);
-        const next = options[(idx + 1) % options.length];
-        triggerAction(() => onSetSleepTimer(next));
-      },
+      onPress: () => triggerAction(onOpenSleepTimer),
       active: sleepTimerRemaining !== null,
     });
     return Object.values(sections).flat();
   }, [
     abStart, abEnd, onMarkAbStart, onMarkAbEnd, onClearAb, onOpenChapters, chapterLabel, fineSeek,
-    audioTrackLabel, backgroundPlay, decoderMode, forcedAspectRatio, isAudioMode, isMuted, loopIcon,
+    audioTrackLabel, backgroundPlay, capabilities, decoderMode, fitLabel, forcedAspectRatio, isAudioMode, isMuted, loopIcon,
     loopLabel, loopMode, nightMode, orientationLabel, sleepTimerRemaining, speed, trimLabel, volumeBoost,
     zoomLabel, onConvertAudioAction, onCycleAudioTrack, onCycleDecoderMode, onCycleOrientation,
-    onCycleVolumeBoost, onOpenSubtitles, onScreenshot, onSetAspectRatio, onSetSleepTimer,
-    onSpeedChange, onToggleBackgroundPlay, onToggleLoop, onToggleMute, onToggleNightMode,
+    onCycleVolumeBoost, onOpenSleepTimer, onOpenSubtitles, onScreenshot, onSetAspectRatio,
+    onSpeedChange, onToggleBackgroundPlay, onToggleContentFit, onToggleLoop, onToggleMute, onToggleNightMode,
     onToggleProperties, onToggleQuickActions, onTrimAction, onZoomAction, triggerAction,
   ]);
 

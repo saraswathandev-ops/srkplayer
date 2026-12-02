@@ -30,5 +30,9 @@ export function usePlaybackRecovery(videoId: string | undefined, uri: string | n
     setOverride({ key, stage: "media3" });
   }
 
-  return { useLibVlc, effectiveSoftwareDecoding, recover, forceMedia3 };
+  function resetRecovery() {
+    setOverride(null);
+  }
+
+  return { useLibVlc, effectiveSoftwareDecoding, recover, forceMedia3, resetRecovery };
 }
