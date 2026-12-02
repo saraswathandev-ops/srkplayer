@@ -73,7 +73,7 @@ type Props = {
   onToggleProperties: () => void;
   onToggleLockMode: () => void;
   onToggleNightMode: () => void;
-  onToggleBackgroundPlay: () => void;
+  onToggleBackgroundPlay?: () => void;
   onCycleOrientation: () => void;
   onSetAspectRatio?: (ratio: string | null) => void;
   onCycleDecoderMode?: () => void;
@@ -82,7 +82,7 @@ type Props = {
   onOpenSubtitles?: () => void;
   onTrimAction?: () => void;
   onConvertAudioAction?: () => void;
-  onScreenshot: () => void;
+  onScreenshot?: () => void;
   trimLabel?: string;
   zoomLabel?: string;
   onZoomAction?: () => void;
@@ -319,7 +319,7 @@ export function VideoPlayerControls({
       icon: <MaterialCommunityIcons name="speedometer" size={19} color="#fff" />,
       onPress: () => triggerAction(onSpeedChange),
     });
-    if (!isAudioMode) {
+    if (!isAudioMode && onScreenshot) {
       add("Tools", {
         key: "screenshot",
         title: "Take screenshot",
@@ -458,14 +458,16 @@ export function VideoPlayerControls({
         onPress: () => triggerAction(onZoomAction!),
       });
     }
-    add("Playback", {
-      key: "background",
-      title: "Background playback",
-      value: backgroundPlay ? "On" : "Off",
-      icon: <Ionicons name={backgroundPlay ? "musical-notes" : "musical-notes-outline"} size={19} color={backgroundPlay ? "#60A5FA" : "#fff"} />,
-      onPress: () => triggerAction(onToggleBackgroundPlay),
-      active: backgroundPlay,
-    });
+    if (onToggleBackgroundPlay) {
+      add("Playback", {
+        key: "background",
+        title: "Background playback",
+        value: backgroundPlay ? "On" : "Off",
+        icon: <Ionicons name={backgroundPlay ? "musical-notes" : "musical-notes-outline"} size={19} color={backgroundPlay ? "#60A5FA" : "#fff"} />,
+        onPress: () => triggerAction(onToggleBackgroundPlay),
+        active: backgroundPlay,
+      });
+    }
     add("Tools", {
       key: "info",
       title: "Media information",
