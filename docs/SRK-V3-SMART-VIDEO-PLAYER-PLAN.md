@@ -91,5 +91,12 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 
 - [x] `5592d36` locks each drag to its first decisive axis. Side and bottom 16dp gutters are reserved for system gestures. Horizontal seek previews commit only on successful release.
 - [x] Multiple touches, cancellation, app backgrounding and gesture session replacement discard the seek preview. TypeScript, lint, web bundling and 20 scripted repetitions per case passed, with zero wrong-axis actions.
-- [ ] Validate the exact Android APK and repeat the gesture matrix on a physical device.
-- [ ] V3-05 through V3-12 remain pending.
+- [x] The V3-02 through V3-04 stack passed the Android release build against main and merged through PR #37. [Integration CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46882827257)
+- [ ] Repeat the gesture matrix on a physical device.
+
+## V3-05 implementation checklist
+
+- [x] `36dae59` applies 2× as a temporary rate for the current playback session. The selected rate remains available for restoration when the gesture ends.
+- [x] Release, native cancellation, an added pointer, lock, app backgrounding and source or decoder replacement end the hold. Scripted checks covered base rates of 0.75×, 1×, 1.25× and 2×. TypeScript, lint and web bundling passed.
+- [ ] Validate the Android release APK and verify hold behavior on a physical Android device.
+- [ ] V3-06 through V3-12 remain pending.
