@@ -129,4 +129,11 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 - [x] Add explicit speed presets, custom speeds from 0.50× to 2.00×, and explicit sleep-timer choices. Keep the existing audio, repeat, fit and aspect controls.
 - [x] TypeScript, lint, web bundling and scripted checks for capability labels, subtitle selector ambiguity and custom speed parsing passed.
 - [ ] Check subtitle selection, audio sync, engine switching, and settings layout on physical Android. APK workflow monitoring was skipped as requested.
-- [ ] V3-10 through V3-12 remain pending.
+
+## V3-10 implementation checklist
+
+- [x] `1052415` enables Android 8+ picture-in-picture on Media3 through the existing native video surface. Enter from player settings or a deliberate downward swipe in the center when zoom is at 1×. Entry retains the active video and suppresses the TrackPlayer background handoff.
+- [x] Reuse native Media3 play and pause actions. Track entry, return and dismissal, guard against duplicate requests, restore playback state, and pause on background dismissal.
+- [x] TypeScript, lint, web bundling and scripted lifecycle and swipe eligibility checks passed.
+- [ ] Validate native entry, playback position and audio ownership across Android devices. LibVLC picture-in-picture and a queue-aware Next action remain pending. APK workflow monitoring was skipped as requested.
+- [ ] V3-11 through V3-12 remain pending.
