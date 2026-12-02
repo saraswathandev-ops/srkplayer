@@ -2864,6 +2864,7 @@ export default function PlayerScreen() {
   ]);
 
   const playerGesture = usePlayerGestures({
+    sessionKey: trackSheetSession,
     enabled: !timelineScrubbing,
     locked: isLocked,
     isAudioMode,
