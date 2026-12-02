@@ -1,7 +1,18 @@
-import { useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import { AppState } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
 
 type GestureMode = "volume" | "brightness" | "seek" | "zoom";
+type PanMode = Exclude<GestureMode, "zoom">;
+type PanState = {
+  mode: PanMode | "ignored" | null;
+  startX: number;
+  startPosition: number;
+  startVolume: number;
+  startBrightness: number;
+};
+
+const SYSTEM_EDGE_GUTTER = 16;
 
 type PlayerGestureSettings = {
   swipeBrightness?: boolean;
@@ -14,6 +25,7 @@ type PlayerGestureSettings = {
 };
 
 type UsePlayerGesturesOptions = {
+  sessionKey: string;
   enabled: boolean;
   locked: boolean;
   isAudioMode: boolean;
@@ -62,91 +74,62 @@ function curve(value: number) {
  * The pan locks its axis after classification:
  * - left edge + vertical -> brightness
  * - right edge + vertical -> volume
- * - center + horizontal -> seek
+ * - horizontal -> seek
  * - ambiguous diagonal -> no action
  */
 export function usePlayerGestures(options: UsePlayerGesturesOptions) {
   const {
+    sessionKey,
     enabled,
     locked,
     isAudioMode,
     viewportWidth,
-    duration,
-    position,
-    volume,
-    brightness,
-    zoomScale,
+    viewportHeight,
     minZoom,
     maxZoom,
     activationDistance = 12,
     edgeRatio = 0.32,
     verticalSensitivityPx = 260,
-    settings,
-    onTap,
-    onSeek,
-    onSeekCancel,
-    onSeekPreview,
-    onVolumeChange,
-    onBrightnessChange,
-    onZoomChange,
-    onModeChange,
-    onLongPressStart,
-    onLongPressEnd,
   } = options;
 
-  const panState = useRef<{
-    mode: GestureMode | null;
-    startX: number;
-    startPosition: number;
-    startVolume: number;
-    startBrightness: number;
-  }>({
-    mode: null,
-    startX: 0,
-    startPosition: 0,
-    startVolume: 0,
-    startBrightness: 0.5,
-  });
-
+  const latest = useRef(options);
+  latest.current = options;
   const pinchStart = useRef(minZoom);
-  const latest = useRef({
-    duration,
-    position,
-    volume,
-    brightness,
-    zoomScale,
-    settings,
-    onTap,
-    onSeek,
-    onSeekCancel,
-    onSeekPreview,
-    onVolumeChange,
-    onBrightnessChange,
-    onZoomChange,
-    onModeChange,
-    onLongPressStart,
-    onLongPressEnd,
-  });
-  latest.current = {
-    duration,
-    position,
-    volume,
-    brightness,
-    zoomScale,
-    settings,
-    onTap,
-    onSeek,
-    onSeekCancel,
-    onSeekPreview,
-    onVolumeChange,
-    onBrightnessChange,
-    onZoomChange,
-    onModeChange,
-    onLongPressStart,
-    onLongPressEnd,
-  };
 
-  const gesture = useMemo(() => {
+  const { gesture, startPanLifecycle } = useMemo(() => {
+    let panState: PanState | null = null;
+    let active = false;
+    let foreground = false;
+    const canPan = () => active && foreground && enabled && !locked;
+    const isSystemEdge = (x: number, y: number) =>
+      x < SYSTEM_EDGE_GUTTER || x > viewportWidth - SYSTEM_EDGE_GUTTER ||
+      y > viewportHeight - SYSTEM_EDGE_GUTTER;
+
+    const seekTarget = (state: PanState, translationX: number, current: UsePlayerGesturesOptions) => {
+      const sensitivity = current.settings.swipeSeekSensitivity ?? 1;
+      const delta = translationX / Math.max(0.001, (viewportWidth / current.duration) / sensitivity);
+      return {
+        position: clamp(state.startPosition + delta, 0, current.duration),
+        direction: delta >= 0 ? "forward" as const : "rewind" as const,
+      };
+    };
+
+    const finishPan = (commit: boolean, translationX = 0) => {
+      const state = panState;
+      panState = null;
+      if (!state?.mode || state.mode === "ignored") return;
+
+      const current = latest.current;
+      if (state.mode === "seek") {
+        if (commit && current.duration > 0 && Number.isFinite(translationX)) {
+          current.onSeek(seekTarget(state, translationX, current).position);
+        } else {
+          current.onSeekCancel?.();
+        }
+      }
+      current.onModeChange?.(null);
+    };
+
     const tap = Gesture.Tap()
       .enabled(enabled && !locked)
       .maxDuration(280)
@@ -158,12 +141,17 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
 
     const pan = Gesture.Pan()
       .enabled(enabled && !locked)
+      .hitSlop({ left: -SYSTEM_EDGE_GUTTER, right: -SYSTEM_EDGE_GUTTER, bottom: -SYSTEM_EDGE_GUTTER })
       .minDistance(activationDistance)
       .maxPointers(1)
       .runOnJS(true)
+      .onTouchesDown(event => {
+        if (event.numberOfTouches > 1) finishPan(false);
+      })
       .onBegin((event) => {
+        if (!canPan() || isSystemEdge(event.x, event.y)) return;
         const current = latest.current;
-        panState.current = {
+        panState = {
           mode: null,
           startX: event.x,
           startPosition: current.position,
@@ -172,34 +160,27 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
         };
       })
       .onUpdate((event) => {
+        const state = panState;
+        if (!canPan() || !state || state.mode === "ignored") return;
         const current = latest.current;
-        const state = panState.current;
-        const absDx = Math.abs(event.translationX);
-        const absDy = Math.abs(event.translationY);
 
         if (!state.mode) {
-          const vertical =
-            absDy >= activationDistance &&
-            absDy >= absDx * 1.5;
-          const horizontal =
-            absDx >= activationDistance &&
-            absDx >= absDy * 1.5;
-
-          if (vertical) {
+          const absDx = Math.abs(event.translationX);
+          const absDy = Math.abs(event.translationY);
+          if (absDy >= activationDistance && absDy >= absDx * 1.5) {
             const zone = viewportWidth * edgeRatio;
-            const left = state.startX <= zone;
-            const right = state.startX >= viewportWidth - zone;
-
-            if (left && !isAudioMode && current.settings.swipeBrightness !== false) {
+            if (state.startX <= zone && !isAudioMode && current.settings.swipeBrightness !== false) {
               state.mode = "brightness";
-            } else if (right && current.settings.swipeVolume !== false) {
+            } else if (state.startX >= viewportWidth - zone && current.settings.swipeVolume !== false) {
               state.mode = "volume";
+            } else {
+              state.mode = "ignored";
             }
-          } else if (horizontal && !isAudioMode && current.settings.swipeSeek !== false) {
-            state.mode = "seek";
+          } else if (absDx >= activationDistance && absDx >= absDy * 1.5) {
+            state.mode = !isAudioMode && current.settings.swipeSeek !== false && current.duration > 0 ? "seek" : "ignored";
           }
 
-          if (state.mode) current.onModeChange?.(state.mode);
+          if (state.mode && state.mode !== "ignored") current.onModeChange?.(state.mode);
         }
 
         if (state.mode === "volume") {
@@ -219,31 +200,11 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
         }
 
         if (state.mode === "seek" && current.duration > 0) {
-          const sensitivity = current.settings.swipeSeekSensitivity ?? 1;
-          const pixelsPerSecond = Math.max(0.001, (viewportWidth / current.duration) / sensitivity);
-          const delta = event.translationX / pixelsPerSecond;
-          const next = clamp(state.startPosition + delta, 0, current.duration);
-          current.onSeekPreview?.(next, delta >= 0 ? "forward" : "rewind");
+          const target = seekTarget(state, event.translationX, current);
+          current.onSeekPreview?.(target.position, target.direction);
         }
       })
-      .onFinalize((event, success) => {
-        const current = latest.current;
-        const mode = panState.current.mode;
-
-        if (mode === "seek") {
-          if (success && current.duration > 0) {
-            const sensitivity = current.settings.swipeSeekSensitivity ?? 1;
-            const pixelsPerSecond = Math.max(0.001, (viewportWidth / current.duration) / sensitivity);
-            const delta = event.translationX / pixelsPerSecond;
-            current.onSeek(clamp(panState.current.startPosition + delta, 0, current.duration));
-          } else {
-            current.onSeekCancel?.();
-          }
-        }
-
-        if (mode) current.onModeChange?.(null);
-        panState.current.mode = null;
-      });
+      .onFinalize((event, success) => finishPan(success && canPan(), event.translationX));
 
     const pinch = Gesture.Pinch()
       .enabled(enabled && !locked && !isAudioMode)
@@ -278,7 +239,22 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
 
     // Priority is intentional: pinch -> long press -> directional pan -> tap.
     // This prevents a multi-touch gesture from becoming a seek/volume swipe.
-    return Gesture.Exclusive(pinch, longPress, pan, tap);
+    return {
+      gesture: Gesture.Exclusive(pinch, longPress, pan, tap),
+      startPanLifecycle: () => {
+        active = true;
+        foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
+        const subscription = AppState.addEventListener("change", state => {
+          foreground = state === "active";
+          if (!foreground) finishPan(false);
+        });
+        return () => {
+          active = false;
+          subscription.remove();
+          finishPan(false);
+        };
+      },
+    };
   }, [
     activationDistance,
     edgeRatio,
@@ -287,9 +263,12 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
     locked,
     maxZoom,
     minZoom,
+    sessionKey,
+    viewportHeight,
     viewportWidth,
     verticalSensitivityPx,
   ]);
 
+  useLayoutEffect(startPanLifecycle, [startPanLifecycle]);
   return gesture;
 }

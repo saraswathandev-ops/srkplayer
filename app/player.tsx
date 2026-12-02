@@ -1701,6 +1701,7 @@ export default function PlayerScreen() {
   useEffect(() => {
     return () => {
       if (hudTimer.current) clearTimeout(hudTimer.current);
+      if (gestureBarHideRef.current) clearTimeout(gestureBarHideRef.current);
       if (screenshotTimer.current) clearTimeout(screenshotTimer.current);
       if (resumePromptTimer.current) clearTimeout(resumePromptTimer.current);
       if (gestureFrame.current !== null) {
@@ -2864,6 +2865,7 @@ export default function PlayerScreen() {
   ]);
 
   const playerGesture = usePlayerGestures({
+    sessionKey: trackSheetSession,
     enabled: !timelineScrubbing,
     locked: isLocked,
     isAudioMode,
@@ -2903,12 +2905,18 @@ export default function PlayerScreen() {
     onBrightnessChange: handleSetBrightness,
     onZoomChange: handleSetZoomScale,
     onModeChange: (mode) => {
+      if (gestureBarHideRef.current) {
+        clearTimeout(gestureBarHideRef.current);
+        gestureBarHideRef.current = null;
+      }
       if (mode !== null) cancelTaps();
       if (mode === "volume" || mode === "brightness") {
         setActiveGestureMode(mode);
       } else if (mode === null) {
-        if (gestureBarHideRef.current) clearTimeout(gestureBarHideRef.current);
-        gestureBarHideRef.current = setTimeout(() => setActiveGestureMode(null), 800);
+        gestureBarHideRef.current = setTimeout(() => {
+          gestureBarHideRef.current = null;
+          setActiveGestureMode(null);
+        }, 800);
       }
     },
     onLongPressStart: handleLongPressStart,

@@ -77,11 +77,19 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 - [x] `7ab5769` adds video dimensions and actual decoder metadata to the header. The settings sheet opens at the bottom in portrait and at the side in landscape. Transport uses available actions to size its layout, and hidden controls leave the accessibility tree.
 - [x] Keep controls visible while paused, while a screen reader is active, and during timeline scrubbing. Add an accessibility unlock action and honor reduced motion for overlay transitions.
 - [x] Local TypeScript, lint and web bundling passed.
-- [ ] Validate the exact Android build and test 320, 360 and 412dp layouts, landscape insets, font scaling, contrast and TalkBack on device.
+- [x] Exact head `bf87e8c` passed Android release APK assembly and upload. [V3-02 CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46866663959)
+- [ ] Test 320, 360 and 412dp layouts, landscape insets, font scaling, contrast and TalkBack on device.
 
 ## V3-03 implementation checklist
 
 - [x] `1393704` defers single-tap toggling, shows seek feedback on a recognized edge burst, and sends one clamped seek after the burst settles. It uses the stored 5, 10, 15 or 30-second interval and drops pending work on lock, another gesture, backgrounding or source change.
 - [x] TypeScript, lint, web bundling and focused timer checks for single taps, repeated taps, clamping and cancellation passed.
-- [ ] Validate the exact Android build and verify gesture responsiveness and interaction with control buttons on device.
-- [ ] V3-04 through V3-12 remain pending.
+- [x] Exact head `c93de24` passed Android release APK assembly and upload. [V3-03 CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46867074697)
+- [ ] Verify gesture responsiveness and interaction with control buttons on device.
+
+## V3-04 implementation checklist
+
+- [x] `5592d36` locks each drag to its first decisive axis. Side and bottom 16dp gutters are reserved for system gestures. Horizontal seek previews commit only on successful release.
+- [x] Multiple touches, cancellation, app backgrounding and gesture session replacement discard the seek preview. TypeScript, lint, web bundling and 20 scripted repetitions per case passed, with zero wrong-axis actions.
+- [ ] Validate the exact Android APK and repeat the gesture matrix on a physical device.
+- [ ] V3-05 through V3-12 remain pending.
