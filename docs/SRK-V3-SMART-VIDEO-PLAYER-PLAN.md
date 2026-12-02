@@ -98,5 +98,12 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 
 - [x] `36dae59` applies 2× as a temporary rate for the current playback session. The selected rate remains available for restoration when the gesture ends.
 - [x] Release, native cancellation, an added pointer, lock, app backgrounding and source or decoder replacement end the hold. Scripted checks covered base rates of 0.75×, 1×, 1.25× and 2×. TypeScript, lint and web bundling passed.
-- [ ] Validate the Android release APK and verify hold behavior on a physical Android device.
-- [ ] V3-06 through V3-12 remain pending.
+- [x] Exact head `f075b29` passed Android release APK assembly and upload, then merged through PR #38. [V3-05 CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46921741216)
+- [ ] Verify hold behavior on a physical Android device.
+
+## V3-06 implementation checklist
+
+- [x] `f899209` anchors pinch zoom at the touch midpoint, clamps two-finger panning to the displayed frame, and resets zoom on file, fit, aspect or viewport changes. The existing fit selector now offers Original size and respects the saved mode after the video loads.
+- [x] TypeScript, lint, web build and scripted geometry and gesture checks passed. The script covered fit modes, focal anchoring, translation bounds, pinch priority, extra touches and cancellation of an overlapping seek.
+- [ ] Validate the exact Android release APK. Verify frame clipping, focal tracking, Media3 TextureView playback performance and LibVLC gesture behavior on a physical Android device.
+- [ ] V3-07 through V3-12 remain pending.
