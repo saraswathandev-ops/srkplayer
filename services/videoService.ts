@@ -953,6 +953,13 @@ export async function deleteVideos(
   if (failed) throw new Error(`${failed} item(s) could not be removed. Check the recycle bin and retry.`);
 }
 
+export async function clearAllVideos() {
+  await initDB();
+  await db.execAsync("DELETE FROM Videos");
+  clearVideoCache();
+  await syncFoldersFromVideos();
+}
+
 export async function getDeletedVideos() {
   await initDB();
   const rows = await db.getAllAsync<VideoRow>(
