@@ -136,4 +136,11 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 - [x] Reuse native Media3 play and pause actions. Track entry, return and dismissal, guard against duplicate requests, restore playback state, and pause on background dismissal.
 - [x] TypeScript, lint, web bundling and scripted lifecycle and swipe eligibility checks passed.
 - [ ] Validate native entry, playback position and audio ownership across Android devices. LibVLC picture-in-picture and a queue-aware Next action remain pending. APK workflow monitoring was skipped as requested.
-- [ ] V3-11 through V3-12 remain pending.
+
+## V3-11 implementation checklist
+
+- [x] `c70d7da` applies the configured left, right and horizontal swipe actions, sensitivity and vertical inversion. Playback Gestures settings now include independent gesture toggles, a 5/10/15/30-second seek interval and a gesture-only reset.
+- [x] Quick seek and timeline accessibility actions share the configured interval. The player keeps explicit controls for volume, brightness, zoom and panning, speed, PiP, queue and unlock. Surface gestures yield to TalkBack.
+- [x] TypeScript, lint, web bundling and scripted gesture checks passed for remapping, inversion, sensitivity bounds, cancellation and disabled shortcuts.
+- [ ] Verify gesture and TalkBack interactions on physical Android. APK workflow monitoring was skipped as requested.
+- [ ] V3-12 remains pending.
