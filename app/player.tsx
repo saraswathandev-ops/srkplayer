@@ -84,6 +84,7 @@ import {
   MIN_RESUME_POSITION_SECONDS,
 } from "@/services/playbackProgressService";
 import { getVideosByFolder, saveVideoDimensions } from "@/services/videoService";
+import { recordPlaybackDiagnostic } from "@/services/playbackDiagnostics";
 import { cancelVideoToAudioConversion, convertVideoToAudio, type AudioConversionFormat } from "@/services/videoAudioConversion";
 
 const L = log('VideoPlayer');
@@ -3328,6 +3329,11 @@ const displayedPosition = seekPreviewPosition ?? position;
                 if (!isCurrentPlaybackSession()) return;
                 const recovery = recover();
                 if (recovery === "ignored") return;
+                if (settings.playbackDiagnostics) {
+                  const outcome = recovery === "software" ? "retry-software" :
+                    recovery === "media3" ? "retry-media3" : "failed";
+                  recordPlaybackDiagnostic(useLibVlc ? "libvlc" : "media3", outcome);
+                }
                 L.error('playback error', { id: videoId, error });
                 if (recovery === "software" || recovery === "media3") {
                   const position = playerRef.current?.currentTime ?? 0;
@@ -3390,6 +3396,11 @@ const displayedPosition = seekPreviewPosition ?? position;
               }}
               onLoad={(data) => {
                 if (!isCurrentPlaybackSession()) return;
+                if (settings.playbackDiagnostics) {
+                  const tracks = data.videoTracks;
+                  const reportedCodec = (tracks?.find(track => track.selected) ?? tracks?.[0])?.codecs;
+                  recordPlaybackDiagnostic(useLibVlc ? "libvlc" : "media3", "loaded", reportedCodec);
+                }
                 try {
                   logVideoLoadEvent("loaded", {
                     duration: data.duration,
