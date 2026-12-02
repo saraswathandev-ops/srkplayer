@@ -105,5 +105,13 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 
 - [x] `f899209` anchors pinch zoom at the touch midpoint, clamps two-finger panning to the displayed frame, and resets zoom on file, fit, aspect or viewport changes. The existing fit selector now offers Original size and respects the saved mode after the video loads.
 - [x] TypeScript, lint, web build and scripted geometry and gesture checks passed. The script covered fit modes, focal anchoring, translation bounds, pinch priority, extra touches and cancellation of an overlapping seek.
-- [ ] Validate the exact Android release APK. Verify frame clipping, focal tracking, Media3 TextureView playback performance and LibVLC gesture behavior on a physical Android device.
-- [ ] V3-07 through V3-12 remain pending.
+- [x] Exact head `d66a043` passed the Android release build. [V3-06 CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46924333384)
+- [ ] Verify frame clipping, focal tracking, Media3 TextureView playback performance and LibVLC gesture behavior on a physical Android device.
+
+## V3-07 implementation checklist
+
+- [x] `68e1ba8` adds chapter markers and chapter names to the existing seek bubble. The bubble follows the seek position and always shows the timestamp.
+- [x] Eligible local Android sources can show a sampled frame after a short dwell. One decode at a time and a 12-frame cache per source bound work. The timestamp remains available for unsupported sources, failed decodes and timestamps beyond the native decoder limit.
+- [x] TypeScript, lint, web bundling and scripted checks for local-only decoding, debounce, eviction and source changes passed.
+- [ ] Android APK validation and physical checks for chapter placement, preview images and playback performance remain pending.
+- [ ] V3-08 through V3-12 remain pending.
