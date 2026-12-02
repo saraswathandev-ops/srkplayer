@@ -27,31 +27,70 @@ export const useSafeTrackPlayerEvents = isTrackPlayerAvailable
 // ---------------------------------------------------------------------------
 // PlaybackService – runs in background headless task
 // ---------------------------------------------------------------------------
+let remoteListenersRegistered = false;
+
 export const PlaybackService = async function () {
+    if (remoteListenersRegistered) return;
+    const subscriptions: Array<{ remove: () => void }> = [];
+    let interruptedTrackId: string | null = null;
+    let remoteTail: Promise<void> = Promise.resolve();
+    // Serialize media commands from notifications, Bluetooth and audio focus.
+    const dispatch = (action: () => Promise<void>) => {
+        remoteTail = remoteTail.then(action).catch(error => {
+            console.warn("Background playback command failed", error);
+        });
+    };
+    const clearResume = () => { interruptedTrackId = null; };
     try {
-        TrackPlayer.addEventListener(Event.RemotePlay, () => TrackPlayer.play().catch(() => undefined));
-        TrackPlayer.addEventListener(Event.RemotePause, () => TrackPlayer.pause().catch(() => undefined));
-        TrackPlayer.addEventListener(Event.RemoteStop, () =>
-            TrackPlayer.stop()
-                .then(() => TrackPlayer.reset())
-                .catch(() => undefined)
-        );
-        TrackPlayer.addEventListener(Event.RemoteNext, () => TrackPlayer.skipToNext().catch(() => undefined));
-        TrackPlayer.addEventListener(Event.RemotePrevious, () => TrackPlayer.skipToPrevious().catch(() => undefined));
-        TrackPlayer.addEventListener(Event.RemoteSeek, (event) => {
-            if (typeof event?.position === 'number' && Number.isFinite(event.position)) {
-                TrackPlayer.seekTo(event.position).catch(() => undefined);
+        subscriptions.push(TrackPlayer.addEventListener(Event.RemotePlay, () => dispatch(async () => {
+            clearResume();
+            await TrackPlayer.play();
+        })));
+        subscriptions.push(TrackPlayer.addEventListener(Event.RemotePause, () => dispatch(async () => {
+            clearResume();
+            await TrackPlayer.pause();
+        })));
+        subscriptions.push(TrackPlayer.addEventListener(Event.RemoteStop, () => dispatch(async () => {
+            clearResume();
+            await TrackPlayer.stop();
+            await TrackPlayer.reset();
+        })));
+        subscriptions.push(TrackPlayer.addEventListener(Event.RemoteNext, () => dispatch(async () => {
+            clearResume();
+            const index = await TrackPlayer.getActiveTrackIndex();
+            const queue = await TrackPlayer.getQueue();
+            if (index != null && index + 1 < queue.length) await TrackPlayer.skipToNext();
+        })));
+        subscriptions.push(TrackPlayer.addEventListener(Event.RemotePrevious, () => dispatch(async () => {
+            clearResume();
+            const index = await TrackPlayer.getActiveTrackIndex();
+            if (index != null && index > 0) await TrackPlayer.skipToPrevious();
+        })));
+        subscriptions.push(TrackPlayer.addEventListener(Event.RemoteSeek, event => dispatch(async () => {
+            if (!Number.isFinite(event.position)) return;
+            const { duration } = await TrackPlayer.getProgress();
+            const position = Math.max(0, event.position);
+            await TrackPlayer.seekTo(duration > 0 ? Math.min(position, duration) : position);
+        })));
+        subscriptions.push(TrackPlayer.addEventListener(Event.RemoteDuck, event => dispatch(async () => {
+            if (event.paused || event.permanent) {
+                if (event.permanent) clearResume();
+                else if (interruptedTrackId === null && await TrackPlayer.getPlayWhenReady()) {
+                    const track = await TrackPlayer.getActiveTrack();
+                    interruptedTrackId = track?.id != null ? String(track.id) : null;
+                }
+                await TrackPlayer.pause();
+                return;
             }
-        });
-        // Duck audio when another app needs audio focus
-        TrackPlayer.addEventListener(Event.RemoteDuck, async (event) => {
-            if (event.paused) {
-                await TrackPlayer.pause().catch(() => undefined);
-            } else {
-                await TrackPlayer.play().catch(() => undefined);
-            }
-        });
+            const resumeId = interruptedTrackId;
+            clearResume();
+            if (!resumeId) return;
+            const track = await TrackPlayer.getActiveTrack();
+            if (track?.id != null && String(track.id) === resumeId) await TrackPlayer.play();
+        })));
+        remoteListenersRegistered = true;
     } catch (error) {
+        for (const subscription of subscriptions) subscription.remove();
         console.error("TrackPlayer PlaybackService setup failed", error);
     }
 };
@@ -97,7 +136,9 @@ export async function setupTrackPlayer(): Promise<void> {
                 maxCacheSize: 1024 * 5, // 5 MB cache
             });
         } catch (e) {
-            console.log("TrackPlayer.setupPlayer already done or failed", e);
+            // A second setup call may fail because the native player already exists.
+            // Verify it actually responds before marking it ready.
+            await TrackPlayer.getPlaybackState();
         }
 
         try {
@@ -123,7 +164,8 @@ export async function setupTrackPlayer(): Promise<void> {
                 progressUpdateEventInterval: 1,
             });
         } catch (e) {
-            console.log("TrackPlayer.updateOptions failed", e);
+            console.warn("TrackPlayer.updateOptions failed", e);
+            throw e;
         }
 
         try {
