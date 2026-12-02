@@ -5,7 +5,8 @@ import { Pressable, StyleSheet, Text, TextInput, View, ScrollView } from "react-
 
 import { ScreenBackdrop } from "@/components/layout/ScreenBackdrop";
 import { ScreenHeader } from "@/components/layout/ScreenHeader";
-import { usePlayer } from "@/context/PlayerContext";
+import { parseHttpsStreamUrl } from "@/services/networkStream";
+import { PlayerManager } from "@/services/PlayerManager";
 import { useAppTheme } from "@/hooks/useAppTheme";
 import { useScreenSpacing } from "@/hooks/useScreenSpacing";
 
@@ -13,36 +14,20 @@ export default function NetworkStreamScreen() {
   const { colors } = useAppTheme();
   const navigation = useNavigation<any>();
   const { topPad } = useScreenSpacing();
-  const { addVideo, setCurrentVideo } = usePlayer();
   const [url, setUrl] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [opening, setOpening] = useState(false);
 
   const handlePlay = async () => {
-    if (!url.trim()) {
-      setErrorMsg("Please enter a valid video URL.");
+    if (opening) return;
+    const streamUrl = parseHttpsStreamUrl(url);
+    if (!streamUrl) {
+      setErrorMsg("Enter a valid HTTPS media URL without embedded sign-in details.");
       return;
     }
-    setErrorMsg("");
-    setIsLoading(true);
-
-    try {
-      const storedVideo = await addVideo({
-        title: "Network Stream",
-        uri: url.trim(),
-        duration: 0,
-        size: 0,
-        dateAdded: Date.now(),
-        mediaType: "video",
-        folder: "Network Streams",
-      });
-
-      setCurrentVideo(storedVideo);
-      navigation.replace("player", { id: storedVideo.id });
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to launch stream.");
-      setIsLoading(false);
-    }
+    setOpening(true);
+    await PlayerManager.playVideo();
+    navigation.replace("player", { id: `stream-${Date.now()}`, streamUrl });
   };
 
   return (
@@ -59,7 +44,7 @@ export default function NetworkStreamScreen() {
 
         <Text style={[styles.title, { color: colors.text }]}>Play from URL</Text>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-          Enter an HTTP, HTTPS, or M3U8 link to stream media directly over the network without downloading.
+          Enter an HTTPS link to a video or HLS playlist.
         </Text>
 
         <View style={styles.inputWrap}>
@@ -81,6 +66,8 @@ export default function NetworkStreamScreen() {
             }}
             autoCapitalize="none"
             autoCorrect={false}
+            keyboardType="url"
+            onSubmitEditing={handlePlay}
             selectTextOnFocus
           />
         </View>
@@ -92,13 +79,14 @@ export default function NetworkStreamScreen() {
         <Pressable
           style={({ pressed }) => [
             styles.playBtn,
-            { backgroundColor: colors.primary, opacity: pressed || isLoading ? 0.8 : 1 },
+            { backgroundColor: colors.primary, opacity: pressed || opening ? 0.8 : 1 },
           ]}
           onPress={handlePlay}
-          disabled={isLoading}
+          accessibilityRole="button"
+          disabled={opening}
         >
           <Feather name="play" size={20} color="#fff" />
-          <Text style={styles.playBtnText}>{isLoading ? "Loading..." : "Play Stream"}</Text>
+          <Text style={styles.playBtnText}>Play Stream</Text>
         </Pressable>
       </ScrollView>
     </View>
