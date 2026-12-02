@@ -69,7 +69,8 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 - [x] Audit the V2 base at `dce203de`. Media3 takes seconds and LibVLC converts to milliseconds at the native boundary. The gesture surface already routes pinch, pan, hold and tap through Gesture Handler. Timeline and surface seeks used a shim plus a duplicate direct native call.
 - [x] `70684b6` routes seeks through the shim, clears pending work when the media changes, and gives each mounted source and decoder generation its own guarded surface. A newly mounted player owns its own native ref and replaces the previous shared session.
 - [x] Local TypeScript, lint, web bundling and focused session ownership checks passed.
-- [ ] Validate the exact head with the Android APK workflow and verify on-device seek, resume, decoder fallback and audio handoff. Physical V2 release acceptance remains pending. V3 development started from the committed V2 base as requested.
+- [x] Exact head `1521f3d` passed Android release APK assembly and upload. [V3-01 CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46866141142)
+- [ ] Verify on-device seek, resume, decoder fallback and audio handoff. Physical V2 release acceptance remains pending. V3 development started from the committed V2 base as requested.
 
 ## V3-02 implementation checklist
 
@@ -77,4 +78,10 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 - [x] Keep controls visible while paused, while a screen reader is active, and during timeline scrubbing. Add an accessibility unlock action and honor reduced motion for overlay transitions.
 - [x] Local TypeScript, lint and web bundling passed.
 - [ ] Validate the exact Android build and test 320, 360 and 412dp layouts, landscape insets, font scaling, contrast and TalkBack on device.
-- [ ] V3-03 through V3-12 remain pending.
+
+## V3-03 implementation checklist
+
+- [x] `1393704` defers single-tap toggling, shows seek feedback on a recognized edge burst, and sends one clamped seek after the burst settles. It uses the stored 5, 10, 15 or 30-second interval and drops pending work on lock, another gesture, backgrounding or source change.
+- [x] TypeScript, lint, web bundling and focused timer checks for single taps, repeated taps, clamping and cancellation passed.
+- [ ] Validate the exact Android build and verify gesture responsiveness and interaction with control buttons on device.
+- [ ] V3-04 through V3-12 remain pending.
