@@ -17,6 +17,10 @@ import { useAppTheme } from "@/hooks/useAppTheme";
 import { useScreenSpacing } from "@/hooks/useScreenSpacing";
 import { useTabSwipeNavigation } from "@/hooks/useTabSwipeNavigation";
 import {
+  DEFAULT_GESTURE_PREFERENCES, GESTURE_SEEK_INTERVALS, GESTURE_SENSITIVITIES,
+  getGestureSeekInterval, getGestureSensitivity,
+} from "@/features/playback/gesturePreferences";
+import {
   HISTORY_RETENTION_DAYS,
   getStorageDiagnostics,
   type StorageDiagnostics,
@@ -151,12 +155,16 @@ export default function SettingsScreen() {
     updateSettings({ swipeHorizontalAction: next });
   };
 
-  const cycleSeekSensitivity = () => {
-    const values = [0.5, 1.0, 1.5, 2.0];
-    const current = settings.swipeSeekSensitivity ?? 1.0;
-    const closestIdx = values.findIndex((v) => Math.abs(v - current) < 0.2);
-    const next = values[(closestIdx + 1) % values.length];
-    updateSettings({ swipeSeekSensitivity: next });
+  const cycleSensitivity = (key: "swipeSeekSensitivity" | "swipeVolumeSensitivity" | "swipeBrightnessSensitivity") => {
+    const current = getGestureSensitivity(settings[key]);
+    const index = GESTURE_SENSITIVITIES.findIndex(value => value === current);
+    void updateSettings({ [key]: GESTURE_SENSITIVITIES[(index + 1) % GESTURE_SENSITIVITIES.length] });
+  };
+
+  const cycleSeekInterval = () => {
+    const current = getGestureSeekInterval(settings.doubleTapSeek);
+    const index = GESTURE_SEEK_INTERVALS.findIndex(value => value === current);
+    void updateSettings({ doubleTapSeek: GESTURE_SEEK_INTERVALS[(index + 1) % GESTURE_SEEK_INTERVALS.length] });
   };
 
   const swapSwipeSides = () => {
@@ -407,12 +415,12 @@ export default function SettingsScreen() {
             />
           </View>
 
-          <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>Swipe Gestures & Rebinding</Text>
+          <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>Playback Gestures</Text>
           <View style={[styles.group, { backgroundColor: glassSurface, borderColor: colors.border }]}>
             <SettingRow
               icon={<Feather name="arrow-up-circle" size={16} color={colors.primary} />}
               label="Left Vertical Swipe"
-              sublabel="Left 50% edge swipe action"
+              sublabel="Swipe up or down near the left side"
               right={<Text style={[styles.valueText, { color: colors.primary }]}>{(settings.swipeLeftAction ?? "brightness").toUpperCase()}</Text>}
               onPress={cycleLeftAction}
             />
@@ -420,7 +428,7 @@ export default function SettingsScreen() {
             <SettingRow
               icon={<Feather name="arrow-up-circle" size={16} color={colors.primary} />}
               label="Right Vertical Swipe"
-              sublabel="Right 50% edge swipe action"
+              sublabel="Swipe up or down near the right side"
               right={<Text style={[styles.valueText, { color: colors.primary }]}>{(settings.swipeRightAction ?? "volume").toUpperCase()}</Text>}
               onPress={cycleRightAction}
             />
@@ -428,18 +436,33 @@ export default function SettingsScreen() {
             <SettingRow
               icon={<Feather name="repeat" size={16} color={colors.accent} />}
               label="Swap Left & Right Controls"
-              sublabel="Instantly exchange volume & brightness sides"
+              sublabel="Exchange the configured left and right actions"
               onPress={swapSwipeSides}
               right={<Text style={[styles.statusText, { color: colors.primary }]}>Swap</Text>}
             />
             <View style={[styles.separator, { backgroundColor: colors.border }]} />
             <SettingRow
               icon={<Feather name="fast-forward" size={16} color={colors.success ?? "#10B981"} />}
-              label="Seek Scrub Sensitivity"
-              sublabel="Horizontal sweep timeline scrub rate"
-              right={<Text style={[styles.valueText, { color: colors.primary }]}>{`${(settings.swipeSeekSensitivity ?? 1.0).toFixed(1)}x`}</Text>}
-              onPress={cycleSeekSensitivity}
+              label="Seek interval"
+              sublabel="Double tap, quick seek buttons and accessibility adjustments"
+              right={<Text style={[styles.valueText, { color: colors.primary }]}>{getGestureSeekInterval(settings.doubleTapSeek)} s</Text>}
+              onPress={cycleSeekInterval}
             />
+            {([
+              ["swipeSeekSensitivity", "Seek sensitivity"],
+              ["swipeVolumeSensitivity", "Volume sensitivity"],
+              ["swipeBrightnessSensitivity", "Brightness sensitivity"],
+            ] as const).map(([key, label]) => (
+              <React.Fragment key={key}>
+                <View style={[styles.separator, { backgroundColor: colors.border }]} />
+                <SettingRow
+                  icon={<Feather name="sliders" size={16} color={colors.accent} />}
+                  label={label}
+                  right={<Text style={[styles.valueText, { color: colors.primary }]}>{getGestureSensitivity(settings[key]).toFixed(1)}×</Text>}
+                  onPress={() => cycleSensitivity(key)}
+                />
+              </React.Fragment>
+            ))}
             <View style={[styles.separator, { backgroundColor: colors.border }]} />
             <SettingRow
               icon={<Feather name="move" size={16} color={colors.accent} />}
@@ -449,23 +472,42 @@ export default function SettingsScreen() {
               onPress={cycleHorizontalAction}
             />
             <View style={[styles.separator, { backgroundColor: colors.border }]} />
-            <SettingRow
-              icon={<Feather name="volume-2" size={16} color={colors.accent} />}
-              label="Swipe Volume Enabled"
-              right={<Switch accessibilityLabel="Swipe volume control" value={settings.swipeVolume} onValueChange={() => toggle("swipeVolume")} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
-            />
-            <View style={[styles.separator, { backgroundColor: colors.border }]} />
-            <SettingRow
-              icon={<Ionicons name="sunny-outline" size={16} color={colors.accent} />}
-              label="Swipe Brightness Enabled"
-              right={<Switch accessibilityLabel="Swipe brightness control" value={settings.swipeBrightness} onValueChange={() => toggle("swipeBrightness")} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
-            />
-            <View style={[styles.separator, { backgroundColor: colors.border }]} />
+            {([
+              ["swipeVolume", "Swipe to adjust volume"],
+              ["swipeBrightness", "Swipe to adjust brightness"],
+              ["swipeSeek", "Swipe to seek"],
+              ["doubleTapSeekEnabled", "Double tap to seek"],
+              ["pinchZoomEnabled", "Pinch and two-finger pan"],
+              ["holdSpeedEnabled", "Hold for 2× speed"],
+              ["swipeToMinimizeEnabled", "Swipe down for picture-in-picture"],
+            ] as const).map(([key, label]) => (
+              <React.Fragment key={key}>
+                <SettingRow
+                  icon={<Feather name="move" size={16} color={colors.accent} />}
+                  label={label}
+                  right={<Switch
+                    accessibilityLabel={label}
+                    value={settings[key] !== false}
+                    onValueChange={enabled => void updateSettings({ [key]: enabled })}
+                    trackColor={{ true: colors.primary }}
+                    thumbColor="#fff"
+                  />}
+                />
+                <View style={[styles.separator, { backgroundColor: colors.border }]} />
+              </React.Fragment>
+            ))}
             <SettingRow
               icon={<Feather name="refresh-cw" size={16} color={colors.accent} />}
               label="Invert Vertical Swipe"
               sublabel="Swipe down to increase instead of up"
               right={<Switch accessibilityLabel="Invert vertical swipe" value={!!settings.invertVerticalSwipe} onValueChange={() => updateSettings({ invertVerticalSwipe: !settings.invertVerticalSwipe })} trackColor={{ true: colors.primary }} thumbColor="#fff" />}
+            />
+            <View style={[styles.separator, { backgroundColor: colors.border }]} />
+            <SettingRow
+              icon={<Feather name="rotate-ccw" size={16} color={colors.primary} />}
+              label="Reset gesture settings"
+              right={<Feather name="chevron-right" size={18} color={colors.textTertiary} />}
+              onPress={() => void updateSettings(DEFAULT_GESTURE_PREFERENCES)}
             />
           </View>
 

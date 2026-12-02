@@ -2,11 +2,13 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { AppState } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
 import { anchorVideoPinch, boundVideoZoom, type VideoZoomTransform } from "@/features/playback/videoZoom";
+import { getGestureSensitivity, getSwipeAction, type SwipeAction } from "@/features/playback/gesturePreferences";
 
 type GestureMode = "volume" | "brightness" | "seek" | "zoom" | "minimize";
 type PanMode = Exclude<GestureMode, "zoom">;
 type PanState = {
   mode: PanMode | "ignored" | null;
+  axis: "horizontal" | "vertical" | null;
   startX: number;
   startPosition: number;
   startVolume: number;
@@ -20,6 +22,11 @@ type PlayerGestureSettings = {
   swipeBrightness?: boolean;
   swipeVolume?: boolean;
   swipeSeek?: boolean;
+  swipeLeftAction?: SwipeAction;
+  swipeRightAction?: SwipeAction;
+  swipeHorizontalAction?: SwipeAction;
+  pinchZoomEnabled?: boolean;
+  holdSpeedEnabled?: boolean;
   swipeBrightnessSensitivity?: number;
   swipeVolumeSensitivity?: number;
   swipeSeekSensitivity?: number;
@@ -95,6 +102,8 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
     verticalSensitivityPx = 260,
   } = options;
 
+  const pinchEnabled = options.settings.pinchZoomEnabled !== false;
+  const holdEnabled = options.settings.holdSpeedEnabled !== false;
   const latest = useRef(options);
   latest.current = options;
 
@@ -126,9 +135,14 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
       x < SYSTEM_EDGE_GUTTER || x > viewportWidth - SYSTEM_EDGE_GUTTER ||
       y > viewportHeight - SYSTEM_EDGE_GUTTER;
 
-    const seekTarget = (state: PanState, translationX: number, current: UsePlayerGesturesOptions) => {
-      const sensitivity = current.settings.swipeSeekSensitivity ?? 1;
-      const delta = translationX / Math.max(0.001, (viewportWidth / current.duration) / sensitivity);
+    const displacement = (state: PanState, dx: number, dy: number, settings: PlayerGestureSettings) =>
+      state.axis === "vertical" ? (settings.invertVerticalSwipe ? dy : -dy) : dx;
+
+    const seekTarget = (state: PanState, dx: number, dy: number, current: UsePlayerGesturesOptions) => {
+      const sensitivity = getGestureSensitivity(current.settings.swipeSeekSensitivity);
+      const span = state.axis === "vertical" ? viewportHeight : viewportWidth;
+      const delta = displacement(state, dx, dy, current.settings) /
+        Math.max(0.001, (span / current.duration) / sensitivity);
       return {
         position: clamp(state.startPosition + delta, 0, current.duration),
         direction: delta >= 0 ? "forward" as const : "rewind" as const,
@@ -142,8 +156,8 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
 
       const current = latest.current;
       if (state.mode === "seek") {
-        if (commit && current.duration > 0 && Number.isFinite(translationX)) {
-          current.onSeek(seekTarget(state, translationX, current).position);
+        if (commit && current.duration > 0 && Number.isFinite(translationX) && Number.isFinite(translationY)) {
+          current.onSeek(seekTarget(state, translationX, translationY, current).position);
         } else {
           current.onSeekCancel?.();
         }
@@ -176,6 +190,7 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
         const current = latest.current;
         panState = {
           mode: null,
+          axis: null,
           startX: event.x,
           startPosition: current.position,
           startVolume: current.volume,
@@ -190,51 +205,57 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
         if (!state.mode) {
           const absDx = Math.abs(event.translationX);
           const absDy = Math.abs(event.translationY);
+          const canSeek = current.duration > 0;
           if (absDy >= activationDistance && absDy >= absDx * 1.5) {
+            state.axis = "vertical";
             const zone = viewportWidth * edgeRatio;
-            if (state.startX <= zone && !isAudioMode && current.settings.swipeBrightness !== false) {
-              state.mode = "brightness";
-            } else if (state.startX >= viewportWidth - zone && current.settings.swipeVolume !== false) {
-              state.mode = "volume";
+            if (state.startX <= zone || state.startX >= viewportWidth - zone) {
+              const left = state.startX <= zone;
+              const action = getSwipeAction(
+                left ? current.settings.swipeLeftAction : current.settings.swipeRightAction,
+                left ? "brightness" : "volume", current.settings, isAudioMode, canSeek,
+              );
+              state.mode = action === "none" ? "ignored" : action;
             } else if (!isAudioMode && event.translationY > 0 &&
-                state.startX > zone && state.startX < viewportWidth - zone &&
                 current.onMinimize && current.getZoomTransform().scale === 1) {
               state.mode = "minimize";
             } else {
               state.mode = "ignored";
             }
           } else if (absDx >= activationDistance && absDx >= absDy * 1.5) {
-            state.mode = !isAudioMode && current.settings.swipeSeek !== false && current.duration > 0 ? "seek" : "ignored";
+            state.axis = "horizontal";
+            const action = getSwipeAction(current.settings.swipeHorizontalAction, "seek", current.settings, isAudioMode, canSeek);
+            state.mode = action === "none" ? "ignored" : action;
           }
 
           if (state.mode && state.mode !== "ignored") current.onModeChange?.(state.mode);
         }
 
         if (state.mode === "volume") {
-          const signedDy = current.settings.invertVerticalSwipe ? event.translationY : -event.translationY;
-          const raw = clamp(signedDy / Math.max(verticalSensitivityPx, 1), -1, 1);
-          const sensitivity = current.settings.swipeVolumeSensitivity ?? 1;
+          const distance = displacement(state, event.translationX, event.translationY, current.settings);
+          const raw = clamp(distance / Math.max(verticalSensitivityPx, 1), -1, 1);
+          const sensitivity = getGestureSensitivity(current.settings.swipeVolumeSensitivity);
           current.onVolumeChange(clamp01(state.startVolume + curve(raw * sensitivity)));
           return;
         }
 
         if (state.mode === "brightness") {
-          const signedDy = current.settings.invertVerticalSwipe ? event.translationY : -event.translationY;
-          const raw = clamp(signedDy / Math.max(verticalSensitivityPx, 1), -1, 1);
-          const sensitivity = current.settings.swipeBrightnessSensitivity ?? 1;
+          const distance = displacement(state, event.translationX, event.translationY, current.settings);
+          const raw = clamp(distance / Math.max(verticalSensitivityPx, 1), -1, 1);
+          const sensitivity = getGestureSensitivity(current.settings.swipeBrightnessSensitivity);
           current.onBrightnessChange(clamp01(state.startBrightness + curve(raw * sensitivity)));
           return;
         }
 
         if (state.mode === "seek" && current.duration > 0) {
-          const target = seekTarget(state, event.translationX, current);
+          const target = seekTarget(state, event.translationX, event.translationY, current);
           current.onSeekPreview?.(target.position, target.direction);
         }
       })
       .onFinalize((event, success) => finishPan(success && canPan(), event.translationX, event.translationY));
 
     const pinch = Gesture.Pinch()
-      .enabled(enabled && !locked && !isAudioMode)
+      .enabled(enabled && !locked && !isAudioMode && pinchEnabled)
       .runOnJS(true)
       .onTouchesDown(event => {
         if (pinchStart && event.numberOfTouches > 2) finishZoom();
@@ -259,7 +280,7 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
       });
 
     const zoomPan = Gesture.Pan()
-      .enabled(enabled && !locked && !isAudioMode)
+      .enabled(enabled && !locked && !isAudioMode && pinchEnabled)
       .minPointers(2)
       .maxPointers(2)
       .averageTouches(true)
@@ -290,7 +311,7 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
       });
 
     const longPress = Gesture.LongPress()
-      .enabled(enabled && !locked && !isAudioMode)
+      .enabled(enabled && !locked && !isAudioMode && holdEnabled)
       .minDuration(650)
       .maxDistance(10)
       .runOnJS(true)
@@ -339,6 +360,8 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
     locked,
     frameHeight,
     frameWidth,
+    holdEnabled,
+    pinchEnabled,
     sessionKey,
     viewportHeight,
     viewportWidth,

@@ -45,7 +45,8 @@ import { usePlaybackSessionGuard } from "@/features/playback/hooks/usePlaybackSe
 import { usePlaybackControls } from "@/features/playback/hooks/usePlaybackControls";
 import { usePlaybackTaps, type PlaybackTapZone } from "@/features/playback/hooks/usePlaybackTaps";
 import { useVideoPictureInPicture } from "@/features/playback/hooks/useVideoPictureInPicture";
-import { getVideoFrame, RESET_VIDEO_ZOOM, type VideoFitMode, type VideoZoomTransform } from "@/features/playback/videoZoom";
+import { boundVideoZoom, getVideoFrame, RESET_VIDEO_ZOOM, type VideoFitMode, type VideoZoomTransform } from "@/features/playback/videoZoom";
+import { getGestureSeekInterval } from "@/features/playback/gesturePreferences";
 import { usePlaybackRecovery } from "@/features/playback/hooks/usePlaybackRecovery";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import TrackPlayer, { Capability, Event, State } from "react-native-track-player";
@@ -1937,11 +1938,11 @@ export default function PlayerScreen() {
 
   // Each completed double-tap is a fixed 10-second seek.
   // Repeated double-taps do not accumulate into larger jumps.
-  const preferredTapInterval = settings.doubleTapSeek;
-  const tapInterval = [5, 10, 15, 30].includes(preferredTapInterval) ? preferredTapInterval : 10;
+  const tapInterval = getGestureSeekInterval(settings.doubleTapSeek);
   const { tap, cancelTaps } = usePlaybackTaps({
     session: trackSheetSession,
-    enabled: !isLocked && !timelineScrubbing,
+    enabled: !isLocked && !timelineScrubbing && !screenReaderEnabled,
+    doubleTapEnabled: settings.doubleTapSeekEnabled,
     position: seekPreviewPosition ?? position,
     duration,
     interval: tapInterval,
@@ -2104,8 +2105,18 @@ export default function PlayerScreen() {
       return;
     }
 
-    showHud("zoom", "Pinch with two fingers to zoom", 0.12);
-  }, [resetZoom, showHud]);
+    updateZoomTransform({ scale: 2, x: 0, y: 0 });
+    setZoomScale(2);
+    showHud("zoom", "Zoom 2×", 0.5);
+  }, [resetZoom, showHud, updateZoomTransform]);
+
+  const handlePanZoom = (x: number, y: number) => {
+    const current = zoomTransformRef.current;
+    if (current.scale <= 1 || isLocked) return;
+    updateZoomTransform(boundVideoZoom({
+      scale: current.scale, x: current.x + x * 48, y: current.y + y * 48,
+    }, { width: effectiveViewportWidth, height: effectiveViewportHeight }, videoFrame));
+  };
 
   const handleToggleUtilityRail = useCallback(() => {
     if (isLocked) return;
@@ -2959,7 +2970,7 @@ export default function PlayerScreen() {
 
   const playerGesture = usePlayerGestures({
     sessionKey: JSON.stringify([trackSheetSession, contentFitMode, forcedAspectRatio]),
-    enabled: !timelineScrubbing && !pip.engaged,
+    enabled: !timelineScrubbing && !pip.engaged && !screenReaderEnabled,
     locked: isLocked,
     isAudioMode,
     viewportWidth: effectiveViewportWidth,
@@ -2977,6 +2988,11 @@ export default function PlayerScreen() {
       swipeBrightness: settings.swipeBrightness,
       swipeVolume: settings.swipeVolume,
       swipeSeek: settings.swipeSeek ?? true,
+      swipeLeftAction: settings.swipeLeftAction,
+      swipeRightAction: settings.swipeRightAction,
+      swipeHorizontalAction: settings.swipeHorizontalAction,
+      pinchZoomEnabled: settings.pinchZoomEnabled,
+      holdSpeedEnabled: settings.holdSpeedEnabled,
       swipeBrightnessSensitivity: settings.swipeBrightnessSensitivity ?? 1,
       swipeVolumeSensitivity: settings.swipeVolumeSensitivity ?? 1,
       swipeSeekSensitivity: settings.swipeSeekSensitivity ?? 1,
@@ -2998,8 +3014,9 @@ export default function PlayerScreen() {
     getZoomTransform: () => zoomTransformRef.current,
     onZoomChange: updateZoomTransform,
     onZoomEnd: () => setZoomScale(zoomTransformRef.current.scale),
-    onMinimize: pipReady ? () => void pip.enter() : undefined,
+    onMinimize: pipReady && settings.swipeToMinimizeEnabled !== false ? () => void pip.enter() : undefined,
     onModeChange: (mode) => {
+      gestureRef.current.mode = mode === "minimize" ? null : mode;
       if (gestureBarHideRef.current) {
         clearTimeout(gestureBarHideRef.current);
         gestureBarHideRef.current = null;
@@ -4213,6 +4230,8 @@ const displayedPosition = seekPreviewPosition ?? position;
         mediaType={mediaType}
         isPlaying={isPlaying}
         duration={duration}
+        seekInterval={tapInterval}
+        screenReaderEnabled={screenReaderEnabled}
         position={position}
         speed={speed}
         contentFitMode={contentFitMode}
@@ -4265,8 +4284,9 @@ const displayedPosition = seekPreviewPosition ?? position;
         onConvertAudioAction={!isAudioMode ? handleOpenAudioConversion : undefined}
         onScreenshot={handleScreenshot}
         trimLabel={video.isClip ? "Trim Again" : "Trim"}
-        zoomLabel={zoomScale > 1 ? "Reset Zoom" : "Pinch Zoom"}
+        zoomLabel={zoomScale > 1 ? "Reset zoom" : "Zoom to 2×"}
         onZoomAction={!isAudioMode ? handleZoomAction : undefined}
+        onPanZoom={!isAudioMode && zoomScale > 1 ? handlePanZoom : undefined}
         onClose={handleClose}
         onPrev={previousVideo ? handlePrev : undefined}
         onNext={nextVideo || (loopMode === "all" && videoQueue.length > 1) ? handleNext : undefined}
