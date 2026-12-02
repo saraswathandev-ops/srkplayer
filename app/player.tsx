@@ -15,7 +15,7 @@ import ReAnimated, {
   withTiming,
 } from "react-native-reanimated";
 import { useNavigation, useRoute } from "@react-navigation/native";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -60,7 +60,6 @@ import { PlayerManager } from "@/services/PlayerManager";
 import { usePlayer } from "@/context/PlayerContext";
 import {
   consumeFreshVideoSession,
-  getPlayerSession,
   releasePlayerSession,
   setPlayerSession,
 } from "@/services/playerSession";
@@ -163,8 +162,9 @@ function createVideoPlayerShim(videoRef: React.RefObject<VideoSurfaceRef | null>
     get playing() { return _playing; },
     get currentTime() { return _currentTime; },
     set currentTime(v: number) {
-      _currentTime = v;
-      videoRef.current?.seek(v);
+      if (!Number.isFinite(v)) return;
+      _currentTime = Math.max(0, v);
+      videoRef.current?.seek(_currentTime);
     },
     get duration() { return _duration; },
     get loop() { return _loop; },
@@ -601,7 +601,6 @@ export default function PlayerScreen() {
   const videoRef = useRef<VideoSurfaceRef | null>(null);
   const playerRef = useRef<VideoPlayerShim | null>(null);
   const queueListRef = useRef<FlatList<(typeof videos)[number]> | null>(null);
-  const loadedPlayerVideoId = useRef<string | null>(null);
   const orientationManagedRef = useRef(false);
   const autoPlayCountdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -846,6 +845,9 @@ export default function PlayerScreen() {
   );
   const trackSheetSession = JSON.stringify([videoId, validatedPlaybackUri, useLibVlc, effectiveSoftwareDecoding]);
   const isCurrentPlaybackSession = usePlaybackSessionGuard(trackSheetSession);
+  useLayoutEffect(() => {
+    pendingSeekAbsoluteRef.current = null;
+  }, [playbackUri, videoId]);
   const abSupported = !isAudioMode && !video?.isClip && !!validatedPlaybackUri &&
     /^(file|content):/i.test(validatedPlaybackUri) && Number.isFinite(duration) && duration >= 3;
   const currentAb = abSupported && abRepeat?.session === trackSheetSession ? abRepeat : null;
@@ -926,23 +928,24 @@ export default function PlayerScreen() {
   }, [audioQueue, isAudioMode, navigation, playAudio, video]);
 
   if (!playerRef.current && playbackUri && !isAudioMode) {
-    const existingSession = getPlayerSession();
-    const instance = existingSession?.player as VideoPlayerShim | undefined ?? createVideoPlayerShim(videoRef);
+    const instance = createVideoPlayerShim(videoRef);
     instance.loop = Boolean(!video?.isClip && (settings.loopMode === "one" || (settings.loopMode === "all" && videoQueue.length <= 1)));
     instance.playbackRate = settings.speed;
     applyPlayerAudioState(instance, { volume, volumeBoost, isMuted, backgroundPlay: settings.backgroundPlay });
-    if (!existingSession && settings.autoPlay) instance.play();
+    if (settings.autoPlay) instance.play();
     playerRef.current = instance;
-    loadedPlayerVideoId.current = existingSession?.videoId ?? null;
-    setPlayerSession(instance, loadedPlayerVideoId.current);
   }
 
   const player = playerRef.current;
+  useLayoutEffect(() => {
+    if (!player) return;
+    setPlayerSession(player, null);
+    return () => releasePlayerSession(player);
+  }, [player]);
   const clearReleasedPlayer = useCallback((candidate?: VideoPlayerShim | null) => {
     if (candidate && playerRef.current !== candidate) return;
-    releasePlayerSession(candidate ?? playerRef.current);
+    if (playerRef.current) releasePlayerSession(playerRef.current);
     playerRef.current = null;
-    loadedPlayerVideoId.current = null;
     setIsPlaying(false);
     setDuration(0);
     setSourceDuration(0);
@@ -1457,6 +1460,7 @@ export default function PlayerScreen() {
               setPosition(getRelativePlaybackPosition(video, trackPlayerPosition, sourceDuration || duration));
             }
             if (trackPlayerState.state === State.Playing) {
+              setPlayerSession(player, videoId);
               player.play();
               setIsPlaying(true);
             }
@@ -1749,6 +1753,7 @@ export default function PlayerScreen() {
       const nextPlaying = !isPlaying;
       setIsPlaying(nextPlaying);
       if (nextPlaying) {
+        setPlayerSession(player, videoId ?? null);
         void PlayerManager.playVideo();
         player.play();
       } else {
@@ -1757,7 +1762,7 @@ export default function PlayerScreen() {
     } catch (e) {
       console.error("Play/Pause failed:", e);
     }
-  }, [player, isPlaying]);
+  }, [player, isPlaying, videoId]);
 
   const clearSeekPreview = useCallback(() => {
     if (gestureFrame.current !== null) {
@@ -1772,7 +1777,7 @@ export default function PlayerScreen() {
   const handleSeek = useCallback(
     (nextPosition: number) => {
       clearSeekPreview();
-      if (!player) return;
+      if (!player || !isCurrentPlaybackSession() || !Number.isFinite(nextPosition)) return;
       const safeDuration = duration > 0 ? duration : Math.max(nextPosition, 0);
       const clamped = clamp(nextPosition, 0, safeDuration || 0);
       const range = abRepeatRef.current;
@@ -1782,16 +1787,15 @@ export default function PlayerScreen() {
         clamped,
         sourceDuration || duration || video?.duration || clamped
       );
-      player.currentTime = absolutePosition;
       pendingSeekAbsoluteRef.current = absolutePosition;
       try {
-        videoRef.current?.seek(absolutePosition);
+        player.currentTime = absolutePosition;
       } catch (error) {
         console.warn("Native seek failed, queued for retry:", error);
       }
       setPosition(clamped);
     },
-    [clearSeekPreview, duration, player, sourceDuration, updateAbRepeat, video]
+    [clearSeekPreview, duration, isCurrentPlaybackSession, player, sourceDuration, updateAbRepeat, video]
   );
 
   const markAbPoint = (point: "a" | "b") => {
@@ -2344,11 +2348,7 @@ export default function PlayerScreen() {
         backgroundPlay: nextBackgroundPlay,
       });
 
-      if (nextBackgroundPlay) {
-        setPlayerSession(player, videoId ?? loadedPlayerVideoId.current);
-      } else {
-        releasePlayerSession(player);
-      }
+      if (!nextBackgroundPlay) player.pause();
     }
 
     showHud(
@@ -2356,7 +2356,7 @@ export default function PlayerScreen() {
       nextBackgroundPlay ? "Background audio on" : "Background audio off",
       nextBackgroundPlay ? 1 : 0.18
     );
-  }, [isMuted, player, showHud, updateSettings, videoId, volume, volumeBoost]);
+  }, [isMuted, player, showHud, updateSettings, volume, volumeBoost]);
 
   const openTrackSheet = useCallback((kind: "decoder" | "audio" | "chapters") => {
     if (isLocked || !validatedPlaybackUri || !isCurrentPlaybackSession()) return;
@@ -3016,8 +3016,10 @@ const displayedPosition = seekPreviewPosition ?? position;
     outputRange: [0, 1, 0],
   });
   const videoSource = useMemo(
-    () => (validatedPlaybackUri ? { uri: validatedPlaybackUri } : undefined),
-    [validatedPlaybackUri]
+    () => (playbackUri && validatedPlaybackUri === normalizePlaybackUri(playbackUri)
+      ? { uri: validatedPlaybackUri }
+      : undefined),
+    [playbackUri, validatedPlaybackUri]
   );
   const selectedAudioTrackSource = useMemo(
     () =>
@@ -3221,7 +3223,8 @@ const displayedPosition = seekPreviewPosition ?? position;
                 : null,
             ]}
           >
-            <VideoSurface
+            {videoSource ? <VideoSurface
+              key={trackSheetSession}
               engine={useLibVlc ? "libvlc" : "media3"}
               sessionId={videoId}
               softwareDecoding={effectiveSoftwareDecoding}
@@ -3317,12 +3320,12 @@ const displayedPosition = seekPreviewPosition ?? position;
               }}
               onSeek={(data) => {
                 if (!isCurrentPlaybackSession()) return;
-                const seekTime = Number(data.currentTime ?? data.seekTime ?? 0);
-                if (Number.isFinite(seekTime)) {
-                  const shim = playerRef.current as any;
-                  shim?._setCurrentTime?.(seekTime);
-                  pendingSeekAbsoluteRef.current = null;
-                }
+                const seekTime = Number(data.currentTime ?? data.seekTime);
+                const pending = pendingSeekAbsoluteRef.current;
+                if (!Number.isFinite(seekTime) || (pending !== null && Math.abs(seekTime - pending) >= 0.75)) return;
+                const shim = playerRef.current as any;
+                shim?._setCurrentTime?.(seekTime);
+                pendingSeekAbsoluteRef.current = null;
               }}
               onError={(error) => {
                 if (!isCurrentPlaybackSession()) return;
@@ -3410,11 +3413,11 @@ const displayedPosition = seekPreviewPosition ?? position;
                   }
                   if (pendingSeekAbsoluteRef.current !== null) {
                     requestAnimationFrame(() => {
-                if (!isCurrentPlaybackSession()) return;
+                      if (!isCurrentPlaybackSession()) return;
                       const pendingSeek = pendingSeekAbsoluteRef.current;
                       if (pendingSeek === null) return;
                       try {
-                        videoRef.current?.seek(pendingSeek);
+                        if (playerRef.current) playerRef.current.currentTime = pendingSeek;
                       } catch (error) {
                         console.warn("Pending seek retry failed:", error);
                       }
@@ -3463,7 +3466,7 @@ const displayedPosition = seekPreviewPosition ?? position;
                     : selectedTrack?.index ?? null
                 );
               }}
-            />
+            /> : null}
           </View>
           {/* Native device brightness handles dimming entirely */}
         </View>
