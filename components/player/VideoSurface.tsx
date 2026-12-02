@@ -14,6 +14,7 @@ import { createPlaybackCommands, createVlcCommands, type PlaybackCommands, type 
 export type VideoSurfaceRef = PlaybackCommands;
 
 type AudioTracks = Parameters<NonNullable<ReactVideoProps["onAudioTracks"]>>[0]["audioTracks"];
+export type VideoChapter = { index: number; title?: string | null; startMs: number };
 export type SubtitleTrack = { index: number; title?: string; selected?: boolean };
 type Metadata = {
   durationMs: number;
@@ -21,10 +22,11 @@ type Metadata = {
   height: number;
   audioTracks: AudioTracks;
   subtitleTracks: SubtitleTrack[];
+  chapters?: VideoChapter[];
 };
 type VlcEvent =
   | ({ type: "load" | "metadata" | "tracks" } & Metadata)
-  | { type: "loadStart" | "end" | "error" | "subtitleError" }
+  | { type: "loadStart" | "end" | "error" | "subtitleError" | "subtitleDelayError" | "audioDelayError" }
   | { type: "buffer"; buffering: boolean }
   | { type: "progress"; positionMs: number; durationMs: number };
 
@@ -39,6 +41,8 @@ type NativeProps = ViewProps & {
   audioTrack?: number;
   subtitleTrack?: number;
   subtitleFile?: string;
+  subtitleDelayMs?: number;
+  audioDelayMs?: number;
   resizeMode?: string;
   softwareDecoding?: boolean;
   onVlcEvent: (event: NativeSyntheticEvent<VlcEvent>) => void;
@@ -56,12 +60,17 @@ type VideoSurfaceProps = ReactVideoProps & {
   softwareDecoding?: boolean;
   subtitleTrack?: number;
   subtitleFile?: string;
+  subtitleDelayMs?: number;
+  onSubtitleDelayError?: () => void;
+  audioDelayMs?: number;
+  onAudioDelayError?: () => void;
   onSubtitleError?: () => void;
   onSubtitleTracks?: (tracks: SubtitleTrack[]) => void;
+  onChapters?: (chapters: VideoChapter[]) => void;
 };
 
 const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function VideoSurface(
-  { engine, sessionId, softwareDecoding, subtitleTrack, subtitleFile, onSubtitleTracks, onSubtitleError, ...props },
+  { engine, sessionId, softwareDecoding, subtitleTrack, subtitleFile, subtitleDelayMs, audioDelayMs, onAudioDelayError, onSubtitleDelayError, onSubtitleTracks, onSubtitleError, onChapters, ...props },
   ref
 ) {
   const vlcRef = useRef<React.ElementRef<NonNullable<typeof NativeVlc>>>(null);
@@ -88,6 +97,7 @@ const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function Vid
         break;
       case "load":
         onSubtitleTracks?.(event.subtitleTracks);
+        onChapters?.(event.chapters ?? []);
         props.onLoad?.({
           currentTime: 0,
           duration: event.durationMs / 1000,
@@ -105,6 +115,7 @@ const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function Vid
       case "metadata":
       case "tracks":
         onSubtitleTracks?.(event.subtitleTracks);
+        onChapters?.(event.chapters ?? []);
         props.onAudioTracks?.({ audioTracks: event.audioTracks });
         break;
       case "buffer":
@@ -119,6 +130,12 @@ const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function Vid
         break;
       case "end":
         props.onEnd?.();
+        break;
+      case "audioDelayError":
+        onAudioDelayError?.();
+        break;
+      case "subtitleDelayError":
+        onSubtitleDelayError?.();
         break;
       case "subtitleError":
         onSubtitleError?.();
@@ -146,6 +163,8 @@ const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function Vid
       audioTrack={typeof selectedTrack === "number" ? selectedTrack : undefined}
       subtitleTrack={subtitleTrack}
       subtitleFile={subtitleFile}
+      subtitleDelayMs={subtitleDelayMs}
+      audioDelayMs={audioDelayMs}
       resizeMode={props.resizeMode}
       softwareDecoding={softwareDecoding}
       onVlcEvent={onVlcEvent}

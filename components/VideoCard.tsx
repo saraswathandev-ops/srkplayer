@@ -1,7 +1,7 @@
 import Feather from 'react-native-vector-icons/Feather';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import ReactNativeHapticFeedback from "react-native-haptic-feedback";
-import RNFS from "react-native-fs";
+import { isAppOwnedFileUri } from "@/utils/FileSystem";
 import FastImage from "react-native-fast-image";
 import { useNavigation } from "@react-navigation/native";
 import React, { memo, type ReactNode, useCallback, useMemo, useState } from "react";
@@ -16,6 +16,7 @@ import { getThumbnailUri } from "@/utils/thumbnailSource";
 type Props = {
   video: VideoItem;
   compact?: boolean;
+  grid?: boolean;
   onPress?: (video: VideoItem) => void;
   onLongPress?: (video: VideoItem) => void;
   selected?: boolean;
@@ -27,6 +28,7 @@ type Props = {
 function VideoCardComponent({
   video,
   compact = false,
+  grid = false,
   onPress,
   onLongPress,
   selected = false,
@@ -57,11 +59,7 @@ function VideoCardComponent({
     .trim()
     .charAt(0)
     .toUpperCase();
-  const appStorageRoots = [RNFS.DocumentDirectoryPath, RNFS.CachesDirectoryPath].filter(
-    (value): value is string => Boolean(value)
-  ).map(root => 'file://' + root);
-  const supportsPermanentDelete =
-    !video.isClip && appStorageRoots.some((root) => video.uri.startsWith(root));
+  const supportsPermanentDelete = !video.isClip && isAppOwnedFileUri(video.uri);
 
   // Removed on-the-fly ensureVideoThumbnail to improve scroll performance.
   // Thumbnails are now fully generated automatically in the background by PlayerContext.
@@ -103,7 +101,7 @@ function VideoCardComponent({
             {
               text: "Remove",
               style: "destructive",
-              onPress: () => removeVideo(video.id, "temporary"),
+              onPress: () => void removeVideo(video.id, "temporary").catch(() => Alert.alert("Could not remove", "Please try again.")),
             },
           ]),
       },
@@ -146,7 +144,7 @@ function VideoCardComponent({
                   {
                     text: "Delete",
                     style: "destructive" as const,
-                    onPress: () => removeVideo(video.id, "permanent"),
+                    onPress: () => void removeVideo(video.id, "permanent").catch(() => Alert.alert("Could not delete", "The file could not be removed. Check storage access and retry.")),
                   },
                 ]
               ),
@@ -240,6 +238,50 @@ function VideoCardComponent({
   );
 
   const trailingNode = selectionMode ? defaultTrailing : (trailing ?? defaultTrailing);
+  const shortEdge = Math.min(video.videoWidth ?? 0, video.videoHeight ?? 0);
+  const resolution = !isAudio && shortEdge > 0 ? (
+    shortEdge >= 2160 ? "4K+" : shortEdge >= 1440 ? "1440p" : shortEdge >= 1080 ? "1080p" : shortEdge >= 720 ? "720p" : shortEdge >= 480 ? "480p" : `${shortEdge}p`
+  ) : null;
+
+  if (grid) {
+    const durationLabel = Number.isFinite(durationSeconds) && durationSeconds > 0 ? formatDuration(durationSeconds) : null;
+    const metadata = [video.size > 0 ? formatFileSize(video.size) : null, video.isClip ? "Clip" : null, resolution].filter(Boolean).join(" · ");
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[video.title, durationLabel, metadata].filter(Boolean).join(", ")}
+        accessibilityState={selectionMode ? { selected } : undefined}
+        onPress={handlePress}
+        onLongPress={handleLongPress}
+        style={({ pressed }) => [styles.gridCard, {
+          backgroundColor: selected ? `${colors.primary}12` : glassSurface,
+          borderColor: selected ? colors.primary : colors.border,
+          opacity: pressed ? 0.85 : 1,
+        }]}
+      >
+        <View style={[styles.gridThumbnail, { backgroundColor: `${colors.primary}18` }]}>
+          {hasImage ? (
+            <FastImage source={{ uri: resolvedThumbnailUri ?? undefined }} style={styles.thumbImage} resizeMode={FastImage.resizeMode.cover} />
+          ) : (
+            <Feather name={mediaIconName} size={28} color={colors.primary} />
+          )}
+          {durationLabel ? (
+            <View style={styles.gridDurationBadge}><Text style={styles.gridDurationText}>{durationLabel}</Text></View>
+          ) : null}
+          {progress > 0 ? (
+            <View style={styles.progressBar}><View style={[styles.progressFill, { width: `${progress * 100}%` as const, backgroundColor: colors.primary }]} /></View>
+          ) : null}
+        </View>
+        <View style={styles.gridInfo}>
+          <View style={styles.gridText}>
+            <Text numberOfLines={2} style={[styles.gridTitle, { color: colors.text }]}>{video.title}</Text>
+            {metadata ? <Text numberOfLines={1} style={[styles.compactMeta, { color: colors.textSecondary }]}>{metadata}</Text> : null}
+          </View>
+          {trailingNode}
+        </View>
+      </Pressable>
+    );
+  }
 
   if (compact) {
     return (
@@ -296,6 +338,7 @@ function VideoCardComponent({
             {video.title}
           </Text>
           <View style={styles.compactMetaRow}>
+            {resolution ? <Text style={[styles.compactMeta, { color: colors.primary }]}>{resolution}</Text> : null}
             <View style={[styles.typeBadge, { backgroundColor: isNew ? `${colors.accent}24` : `${colors.primary}24` }]}>
               <Text style={[styles.typeBadgeText, { color: isNew ? colors.accent : colors.primary }]}>
                 {resolvedTagLabel}
@@ -449,6 +492,13 @@ function VideoCardComponent({
 export const VideoCard = memo(VideoCardComponent);
 
 const styles = StyleSheet.create({
+  gridCard: { borderRadius: 16, borderWidth: 1, overflow: "hidden", marginBottom: 10 },
+  gridThumbnail: { width: "100%", aspectRatio: 16 / 9, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  gridDurationBadge: { position: "absolute", right: 6, bottom: 8, backgroundColor: "rgba(0,0,0,0.78)", borderRadius: 5, paddingHorizontal: 6, paddingVertical: 3 },
+  gridDurationText: { color: "#fff", fontSize: 11, fontFamily: "Inter_600SemiBold", fontVariant: ["tabular-nums"] },
+  gridInfo: { flexDirection: "row", alignItems: "center", padding: 10, gap: 4, minHeight: 66 },
+  gridText: { flex: 1, minWidth: 0, gap: 4 },
+  gridTitle: { fontSize: 13, lineHeight: 18, fontFamily: "Inter_600SemiBold" },
   card: {
     borderRadius: 20,
     padding: 10,

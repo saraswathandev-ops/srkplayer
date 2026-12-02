@@ -30,6 +30,10 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
     var audioTrack: Int? = null
     var subtitleTrack: Int? = null
     var subtitleFile: String? = null
+    var subtitleDelayMs = 0
+    var audioDelayMs = 0
+    private var attemptedAudioDelayMs: Int? = null
+    private var attemptedSubtitleDelayMs: Int? = null
     var resizeMode = "contain"
     var softwareDecoding = false
     private val videoLayout = VLCVideoLayout(reactContext)
@@ -53,8 +57,9 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
     private var appliedVolume: Int? = null
     private var appliedResizeMode: String? = null
     private data class TrackSnapshot(val id: Int, val title: String?, val selected: Boolean)
+    private data class ChapterSnapshot(val index: Int, val name: String?, val startMs: Long)
     private data class MetadataSnapshot(val duration: Long, val width: Int, val height: Int,
-        val audio: List<TrackSnapshot>, val subtitles: List<TrackSnapshot>)
+        val audio: List<TrackSnapshot>, val subtitles: List<TrackSnapshot>, val chapters: List<ChapterSnapshot>)
     private var lastMetadata: MetadataSnapshot? = null
 
     init {
@@ -85,6 +90,8 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
             playRequested = false
             appliedSubtitleFile = null
             attemptedSubtitleFile = null
+            attemptedSubtitleDelayMs = null
+            attemptedAudioDelayMs = null
             pendingSeek = null
             lastProgress = 0L
             lastBuffering = null
@@ -111,7 +118,11 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
             appliedResizeMode = resizeMode
         }
         applyTracks(current)
-        if (loaded) applySubtitleFile(current)
+        if (loaded) {
+            applySubtitleFile(current)
+            applySubtitleDelay(current)
+            applyAudioDelay(current)
+        }
         if (shouldPlay == playRequested || ended) return
         playRequested = shouldPlay
         if (shouldPlay) current.play() else current.pause()
@@ -189,6 +200,7 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
             }
             MediaPlayer.Event.SeekableChanged -> {
                 if (event.seekable) pendingSeek?.let(::seek)
+                if (loaded) sendMetadata(current, "metadata")
             }
             MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> {
                 applyTracks(current)
@@ -223,8 +235,29 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
         if (loaded) return
         loaded = true
         applySubtitleFile(current)
+        applySubtitleDelay(current)
+        applyAudioDelay(current)
         if (current.isSeekable) pendingSeek?.let(::seek)
         sendMetadata(current, "load")
+    }
+
+    private fun applyAudioDelay(current: MediaPlayer) {
+        val target = audioDelayMs
+        if (attemptedAudioDelayMs == target) return
+        val previous = attemptedAudioDelayMs
+        attemptedAudioDelayMs = target
+        // A new media player already has zero offset; avoid needless JNI work.
+        if (previous == null && target == 0) return
+        if (!current.setAudioDelay(target.toLong() * 1000L)) emit("audioDelayError")
+    }
+
+    private fun applySubtitleDelay(current: MediaPlayer) {
+        // LibVLC expects microseconds, whereas the UI uses milliseconds.
+        // Avoid resubmitting an unchanged offset on each progress render.
+        val target = subtitleDelayMs
+        if (attemptedSubtitleDelayMs == target) return
+        attemptedSubtitleDelayMs = target
+        if (!current.setSpuDelay(target.toLong() * 1000L) && target != 0) emit("subtitleDelayError")
     }
 
     private fun applySubtitleFile(current: MediaPlayer) {
@@ -270,7 +303,7 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
         val video = current.currentVideoTrack
         val snapshot = MetadataSnapshot(current.length.coerceAtLeast(0), video?.width ?: 0,
             video?.height ?: 0, snapshotTracks(current.audioTracks, current.audioTrack),
-            snapshotTracks(current.spuTracks, current.spuTrack))
+            snapshotTracks(current.spuTracks, current.spuTrack), snapshotChapters(current))
         if (type != "load" && snapshot == lastMetadata) return
         lastMetadata = snapshot
         emit(type) {
@@ -279,6 +312,28 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
             putInt("height", snapshot.height)
             putArray("audioTracks", describeTracks(snapshot.audio))
             putArray("subtitleTracks", describeTracks(snapshot.subtitles))
+            putArray("chapters", Arguments.createArray().apply {
+                snapshot.chapters.forEach { chapter ->
+                    pushMap(Arguments.createMap().apply {
+                        putInt("index", chapter.index)
+                        putString("title", chapter.name)
+                        putDouble("startMs", chapter.startMs.toDouble())
+                    })
+                }
+            })
+        }
+    }
+
+    private fun snapshotChapters(current: MediaPlayer): List<ChapterSnapshot> {
+        if (!current.isSeekable || current.length <= 0) return emptyList()
+        return try {
+            current.getChapters(-1)?.take(500)?.mapIndexedNotNull { index, chapter ->
+                if (chapter.timeOffset < 0 || chapter.timeOffset >= current.length) null
+                else ChapterSnapshot(index, chapter.name, chapter.timeOffset)
+            } ?: emptyList()
+        } catch (error: RuntimeException) {
+            Log.w("SKRVlc", "Chapter metadata unavailable: " + error.javaClass.simpleName)
+            emptyList()
         }
     }
 

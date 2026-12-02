@@ -5,10 +5,11 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { type FolderItem } from "@/types/player";
 import { useAppTheme } from "@/hooks/useAppTheme";
-import { formatFileSize } from "@/utils/formatters";
+import { ui } from "@/constants/ui";
 
 type Props = {
   folder: FolderItem;
+  grid?: boolean;
   onPress?: () => void;
   onLongPress?: (folder: FolderItem) => void;
 };
@@ -24,7 +25,7 @@ function formatRelativeDate(ts?: number): string {
   return `${Math.floor(days / 30)}mo ago`;
 }
 
-function FolderCardComponent({ folder, onPress: onPressProp, onLongPress }: Props) {
+function FolderCardComponent({ folder, grid = false, onPress: onPressProp, onLongPress }: Props) {
   const { colors } = useAppTheme();
   const navigation = useNavigation<any>();
 
@@ -43,24 +44,27 @@ function FolderCardComponent({ folder, onPress: onPressProp, onLongPress }: Prop
 
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[folder.name, itemCountLabel, unwatchedLabel, folder.isPrivate ? "Marked private" : null].filter(Boolean).join(", ")}
       onPress={handlePress}
       onLongPress={() => onLongPress?.(folder)}
       style={({ pressed }) => [
         styles.card,
+        grid && styles.gridCard,
         {
           backgroundColor: pressed ? colors.backgroundTertiary : colors.card,
           borderColor: colors.border,
         },
       ]}
     >
-      {/* Folder icon — always shown, no cover image */}
-      <View style={[styles.iconWrap, { backgroundColor: folder.isPrivate ? `${colors.accent}18` : `${colors.primary}18` }]}>
+      {/* Folder icon avoids thumbnail decoding during folder browsing. */}
+      <View style={[styles.iconWrap, grid && styles.gridIcon, { backgroundColor: folder.isPrivate ? `${colors.accent}18` : `${colors.primary}18` }]}>
         <Feather name={folder.isPrivate ? "lock" : "folder"} size={26} color={folder.isPrivate ? colors.accent : colors.primary} />
       </View>
 
       {/* Info block */}
-      <View style={styles.info}>
-        <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>
+      <View style={[styles.info, grid && styles.gridInfo]}>
+        <Text style={[styles.name, { color: colors.text }]} numberOfLines={grid ? 2 : 1}>
           {folder.name}
         </Text>
         <View style={styles.metaRow}>
@@ -86,7 +90,7 @@ function FolderCardComponent({ folder, onPress: onPressProp, onLongPress }: Prop
             </>
           ) : null}
         </View>
-        <View style={styles.pathRow}>
+        {!grid ? <View style={styles.pathRow}>
           <Feather name="hard-drive" size={10} color={colors.textTertiary} />
           <Text
             style={[styles.pathText, { color: colors.textTertiary }]}
@@ -94,10 +98,10 @@ function FolderCardComponent({ folder, onPress: onPressProp, onLongPress }: Prop
           >
             {folder.id}
           </Text>
-        </View>
+        </View> : null}
       </View>
 
-      <Feather name="chevron-right" size={16} color={colors.textTertiary} />
+      {!grid ? <Feather name="chevron-right" size={16} color={colors.textTertiary} /> : null}
     </Pressable>
   );
 }
@@ -109,12 +113,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    borderRadius: 18,
+    borderRadius: 16,
+    minHeight: ui.touch,
     borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 10,
     marginBottom: 8,
   },
+  gridCard: { flexDirection: "column", alignItems: "stretch", gap: 10, minHeight: 146 },
+  gridIcon: { width: 52, height: 52 },
+  gridInfo: { flex: 0, minHeight: 56 },
   iconWrap: {
     width: 44,
     height: 44,
@@ -129,9 +137,9 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   name: {
-    fontSize: 12,
+    fontSize: 14,
     fontFamily: "Inter_600SemiBold",
-    lineHeight: 16,
+    lineHeight: 19,
   },
   metaRow: {
     flexDirection: "row",
@@ -140,7 +148,7 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   meta: {
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: "Inter_400Regular",
   },
   sep: {
@@ -153,7 +161,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   pathText: {
-    fontSize: 8,
+    fontSize: 10,
     fontFamily: "Inter_400Regular",
     flexShrink: 1,
   },

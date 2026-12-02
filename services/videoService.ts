@@ -2,7 +2,7 @@ import { db, initDB } from "@/services/database";
 import { syncFoldersFromVideos } from "@/services/folderService";
 import { createAudioArtworkBundle, createVideoThumbnailBundle, deleteStoredThumbnail } from "@/services/videoThumbnails";
 import { type LibraryStats } from "@/types/libraryStats";
-import { type MediaType, type SortMode, type VideoDeleteMode, type VideoItem, type VideoThumbnailSource } from "@/types/player";
+import { type MediaType, type MediaPageOptions, type SortMode, type VideoDeleteMode, type VideoItem, type VideoThumbnailSource } from "@/types/player";
 import * as FileSystem from "@/utils/FileSystem";
 import { randomUUID } from "@/utils/ids";
 
@@ -30,6 +30,8 @@ type VideoRow = {
   isClip: number | null;
   clipStart: number | null;
   clipEnd: number | null;
+  videoWidth?: number | null;
+  videoHeight?: number | null;
 };
 
 type VideoDraft = Omit<VideoItem, "id" | "isFavorite" | "playCount">;
@@ -219,6 +221,8 @@ function mapVideoRow(row: VideoRow): VideoItem {
     isClip: Boolean(row.isClip),
     clipStart: row.clipStart ?? undefined,
     clipEnd: row.clipEnd ?? undefined,
+    videoWidth: row.videoWidth ?? undefined,
+    videoHeight: row.videoHeight ?? undefined,
   };
 }
 
@@ -239,13 +243,7 @@ function createClipUri(sourceVideoId: string, clipStart: number, clipEnd: number
 }
 
 function isAppManagedUri(uri?: string | null) {
-  if (!uri) return false;
-
-  const roots = [FileSystem.documentDirectory, FileSystem.cacheDirectory].filter(
-    (value): value is string => Boolean(value)
-  );
-
-  return roots.some((root) => uri.startsWith(root));
+  return Boolean(uri && FileSystem.isAppOwnedFileUri(uri));
 }
 
 export async function getVideoById(id: string): Promise<VideoItem | null> {
@@ -257,7 +255,7 @@ export async function getVideoById(id: string): Promise<VideoItem | null> {
     `SELECT
        id, title, path, sourceUri, sourceVideoId, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE id = ? AND isDeleted = 0`,
     [id]
@@ -277,7 +275,7 @@ export async function getVideoBySourceUri(sourceUri: string): Promise<VideoItem 
     `SELECT
        id, title, path, sourceUri, sourceVideoId, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE sourceUri = ? AND isDeleted = 0
      LIMIT 1`,
@@ -295,13 +293,59 @@ export async function getVideosByFolder(folder: string): Promise<VideoItem[]> {
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE folder = ? AND isDeleted = 0
      ORDER BY dateAdded DESC`,
     [folder]
   );
 
+  return rows.map(mapVideoRow);
+}
+
+export async function saveVideoDimensions(id: string, width: number, height: number): Promise<void> {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > 32768 || height > 32768) return;
+  const w = Math.round(width);
+  const h = Math.round(height);
+  await initDB();
+  await db.runAsync(
+    "UPDATE Videos SET videoWidth = ?, videoHeight = ? WHERE id = ? AND isDeleted = 0 AND mediaType = 'video' AND (COALESCE(videoWidth, 0) <> ? OR COALESCE(videoHeight, 0) <> ?)",
+    [w, h, id, w, h]
+  );
+  _cacheEvict(id);
+}
+
+export async function getFilteredMediaPage(options: MediaPageOptions) {
+  await initDB();
+  const where = ["isDeleted = 0"];
+  const args: (string | number)[] = [];
+  const { filters, mediaType, query, sortMode } = options;
+  if (mediaType) { where.push("mediaType = ?"); args.push(mediaType); }
+  if (query?.trim()) {
+    const pattern = "%" + query.trim().replace(/[!%_]/g, ch => "!" + ch) + "%";
+    where.push("(title LIKE ? ESCAPE '!' OR folder LIKE ? ESCAPE '!' OR artist LIKE ? ESCAPE '!' OR album LIKE ? ESCAPE '!')");
+    args.push(pattern, pattern, pattern, pattern);
+  }
+  if (filters?.format) {
+    const mime = { mp4: "video/mp4", mkv: "video/x-matroska", avi: "video/x-msvideo", webm: "video/webm", mov: "video/quicktime" }[filters.format];
+    where.push("(LOWER(title) LIKE ? OR LOWER(path) LIKE ? OR LOWER(mimeType) = ?)");
+    args.push("%." + filters.format, "%." + filters.format, mime);
+  }
+  // Preserve existing legacy duration normalization used by the player library.
+  const seconds = "(CASE WHEN duration > 10000 THEN duration / 1000.0 ELSE duration END)";
+  if (filters?.duration === "short") where.push(seconds + " > 0 AND " + seconds + " < 300");
+  if (filters?.duration === "medium") where.push(seconds + " >= 300 AND " + seconds + " < 1800");
+  if (filters?.duration === "long") where.push(seconds + " >= 1800");
+  if (filters?.size === "small") where.push("size > 0 AND size < 104857600");
+  if (filters?.size === "medium") where.push("size >= 104857600 AND size < 1073741824");
+  if (filters?.size === "large") where.push("size >= 1073741824");
+  if (filters?.watched === "watched") where.push("COALESCE(playCount, 0) > 0");
+  if (filters?.watched === "unwatched") where.push("COALESCE(playCount, 0) = 0");
+  const order = sortMode === "name" ? "title COLLATE NOCASE ASC, rowid DESC" : sortMode === "size" ? "size DESC, rowid DESC" : "dateAdded DESC, rowid DESC";
+  const rows = await db.getAllAsync<VideoRow>(
+    `SELECT * FROM Videos WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    [...args, options.limit, options.offset]
+  );
   return rows.map(mapVideoRow);
 }
 
@@ -316,7 +360,7 @@ export async function getVideos(limit = 20, offset = 0, mediaType?: MediaType, s
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0
        ${mediaType ? 'AND mediaType = ?' : ''}
@@ -339,7 +383,7 @@ export async function getRecentVideosPaged(limit = 10, offset = 0) {
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0 AND playCount > 0
      ORDER BY watchedAt DESC, rowid DESC
@@ -355,7 +399,7 @@ export async function getContinueWatchingVideosPaged(limit = 10, offset = 0) {
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0
        AND lastPosition >= 3
@@ -373,7 +417,7 @@ export async function getFavoriteVideosPaged(limit = 20, offset = 0) {
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0 AND isFavorite = 1
      ORDER BY dateAdded DESC, rowid DESC
@@ -442,7 +486,7 @@ export async function searchStoredVideos(query: string, limit = 50, offset = 0, 
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0
        AND (
@@ -465,7 +509,7 @@ export async function getMostPlayedVideosPaged(limit = 20, offset = 0) {
     `SELECT
        id, title, path, duration, thumbnail, thumbnailHash, folder,
        lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd
+       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
      FROM Videos
      WHERE isDeleted = 0 AND playCount > 0
      ORDER BY playCount DESC, title COLLATE NOCASE ASC
@@ -565,7 +609,19 @@ export async function backfillMissingVideoThumbnails(limit = 100) {
   return updatedCount;
 }
 
-export async function ensureVideoThumbnail(id: string) {
+const thumbnailRequests = new Map<string, Promise<boolean>>();
+
+export function ensureVideoThumbnail(id: string): Promise<boolean> {
+  const existing = thumbnailRequests.get(id);
+  if (existing) return existing;
+  const request = generateMissingVideoThumbnail(id).finally(() => {
+    if (thumbnailRequests.get(id) === request) thumbnailRequests.delete(id);
+  });
+  thumbnailRequests.set(id, request);
+  return request;
+}
+
+async function generateMissingVideoThumbnail(id: string): Promise<boolean> {
   await initDB();
 
   const row = await db.getFirstAsync<
@@ -824,17 +880,21 @@ export async function deleteVideo(
     [id]
   );
 
+  if (!existing) return;
   if (mode === "temporary") {
+    _cacheEvict(id);
     await db.runAsync(`UPDATE Videos SET isDeleted = 1 WHERE id = ?`, [id]);
     await syncFoldersFromVideos();
     return;
   }
 
   if (mode === "permanent" && existing?.path && !existing.isClip && isAppManagedUri(existing.path)) {
-    await FileSystem.deleteAsync(existing.path, { idempotent: true }).catch(() => undefined);
+    // Retain the record if unlink fails; the user must be able to retry.
+    await FileSystem.deleteAppOwnedFile(existing.path);
   }
 
   await db.runAsync(`DELETE FROM Videos WHERE id = ?`, [id]);
+  _cacheEvict(id);
   if (existing?.thumbnail) {
     const remainingThumbnailRefs = await db.getFirstAsync<{ count: number }>(
       `SELECT COUNT(id) AS count FROM Videos WHERE thumbnail = ?`,
@@ -879,47 +939,24 @@ export async function deleteVideos(
     return;
   }
 
-  // Permanent delete — fetch metadata first, then batch-delete, then clean up files/thumbnails
-  const allPlaceholders = ids.map(() => "?").join(", ");
-  const rows = await db.getAllAsync<DeleteVideoRow>(
-    `SELECT thumbnail, folder, path, isClip FROM Videos WHERE id IN (${allPlaceholders})`,
-    ids
-  );
-
-  for (const row of rows) {
-    if (row.path && !row.isClip && isAppManagedUri(row.path)) {
-      await FileSystem.deleteAsync(row.path, { idempotent: true }).catch(() => undefined);
+  // Perform destructive operations sequentially; do not purge metadata for
+  // files whose removal failed. External files are never physically removed.
+  let failed = 0;
+  for (const id of new Set(ids)) {
+    try {
+      await deleteVideo(id, "permanent");
+    } catch (error) {
+      failed++;
+      console.warn("Permanent removal failed", error);
     }
   }
-
-  for (const id of ids) _cacheEvict(id);
-
-  await db.withTransactionAsync(async () => {
-    const chunks = chunkArray(ids, 200);
-    for (const chunk of chunks) {
-      const placeholders = chunk.map(() => "?").join(", ");
-      await db.runAsync(`DELETE FROM Videos WHERE id IN (${placeholders})`, chunk);
-    }
-  });
-
-  // Clean up thumbnails that are no longer referenced
-  const uniqueThumbnails = [...new Set(rows.map((r) => r.thumbnail).filter(Boolean))] as string[];
-  for (const thumbnail of uniqueThumbnails) {
-    const ref = await db.getFirstAsync<{ count: number }>(
-      `SELECT COUNT(id) AS count FROM Videos WHERE thumbnail = ?`,
-      [thumbnail]
-    );
-    if (Number(ref?.count ?? 0) === 0) {
-      await deleteStoredThumbnail(thumbnail);
-    }
-  }
-
-  await syncFoldersFromVideos();
+  if (failed) throw new Error(`${failed} item(s) could not be removed. Check the recycle bin and retry.`);
 }
 
 export async function clearAllVideos() {
   await initDB();
   await db.execAsync("DELETE FROM Videos");
+  clearVideoCache();
   await syncFoldersFromVideos();
 }
 
@@ -934,6 +971,7 @@ export async function getDeletedVideos() {
 export async function restoreVideo(id: string) {
   await initDB();
   await db.runAsync(`UPDATE Videos SET isDeleted = 0 WHERE id = ?`, [id]);
+  _cacheEvict(id);
   await syncFoldersFromVideos();
 }
 
@@ -941,11 +979,13 @@ export async function restoreVideos(ids: string[]) {
   if (ids.length === 0) return;
   await initDB();
 
-  const placeholders = ids.map(() => "?").join(", ");
-  await db.runAsync(
-    `UPDATE Videos SET isDeleted = 0 WHERE id IN (${placeholders})`,
-    ids
-  );
+  await db.withTransactionAsync(async () => {
+    for (const chunk of chunkArray([...new Set(ids)], 200)) {
+      const placeholders = chunk.map(() => "?").join(", ");
+      await db.runAsync(`UPDATE Videos SET isDeleted = 0 WHERE id IN (${placeholders})`, chunk);
+      for (const id of chunk) _cacheEvict(id);
+    }
+  });
   await syncFoldersFromVideos();
 }
 

@@ -255,6 +255,8 @@ export function initDB() {
           isClip INTEGER NOT NULL DEFAULT 0,
           clipStart REAL,
           clipEnd REAL,
+          videoWidth INTEGER,
+          videoHeight INTEGER,
           isDeleted INTEGER NOT NULL DEFAULT 0
         );
 
@@ -343,6 +345,8 @@ export function initDB() {
         { name: "isClip",         definition: "INTEGER NOT NULL DEFAULT 0" },
         { name: "clipStart",      definition: "REAL" },
         { name: "clipEnd",        definition: "REAL" },
+        { name: "videoWidth",     definition: "INTEGER" },
+        { name: "videoHeight",    definition: "INTEGER" },
         { name: "isDeleted",      definition: "INTEGER NOT NULL DEFAULT 0" },
       ]);
 

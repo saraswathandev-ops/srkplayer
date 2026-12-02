@@ -34,6 +34,26 @@ export async function copyAsync(options: { from: string; to: string }): Promise<
     await RNFS.copyFile(normalizePath(options.from), normalizePath(options.to));
 }
 
+// Only delete ordinary files under the app's own directories. Never recursively
+// unlink a directory, accept traversal segments, or swallow permission failures.
+export function isAppOwnedFileUri(uri: string): boolean {
+    if (!uri.startsWith("file://") || /[%\\\\?#]/.test(uri)) return false;
+    const roots = [documentDirectory, cacheDirectory].filter(root => root.startsWith("file:///") && root !== "file:///");
+    return roots.some(root => {
+        if (!uri.startsWith(root)) return false;
+        const relative = uri.slice(root.length);
+        return relative.length > 0 && relative.split("/").every(segment => segment.length > 0 && segment !== "." && segment !== "..");
+    });
+}
+
+export async function deleteAppOwnedFile(uri: string): Promise<void> {
+    if (!isAppOwnedFileUri(uri)) throw new Error("File is outside app storage");
+    const path = normalizePath(uri);
+    const stat = await RNFS.stat(path);
+    if (!stat.isFile()) throw new Error("Refusing to delete a non-file");
+    await RNFS.unlink(path);
+}
+
 export async function deleteAsync(path: string, options?: { idempotent?: boolean }): Promise<void> {
     try {
         await RNFS.unlink(normalizePath(path));

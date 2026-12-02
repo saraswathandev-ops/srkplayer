@@ -1,6 +1,6 @@
 import Feather from 'react-native-vector-icons/Feather';
 import FastImage from "react-native-fast-image";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import {
   Animated,
@@ -11,6 +11,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { EmptyState } from "@/components/EmptyState";
@@ -29,7 +30,7 @@ import { useTabSwipeNavigation } from "@/hooks/useTabSwipeNavigation";
 import { useVideoImport } from "@/hooks/useVideoImport";
 import { getFolderCount, getFolders } from "@/services/folderService";
 import { ensureVideoThumbnail } from "@/services/videoService";
-import { type FolderItem, type VideoItem, type SortMode } from "@/types/player";
+import { type FolderItem, type VideoItem, type SortMode, type LibraryFilters } from "@/types/player";
 import { getThumbnailUri } from "@/utils/thumbnailSource";
 import { log } from "@/utils/logger";
 
@@ -41,6 +42,8 @@ const PAGE_SIZE = 50;
 
 export default function LibraryScreen() {
   const navigation = useNavigation<any>();
+  const { width } = useWindowDimensions();
+  const gridColumns = width >= 1000 ? 4 : width >= 650 ? 3 : 2;
   const { colors } = useAppTheme();
   const { topPad, bottomPad } = useScreenSpacing();
   const {
@@ -58,6 +61,14 @@ export default function LibraryScreen() {
   const swipeNavigation = useTabSwipeNavigation("library");
 
   const [query, setQuery] = useState("");
+  const [settledQuery, setSettledQuery] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledQuery(query.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const [filters, setFilters] = useState<LibraryFilters>({});
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const activeFilterCount = Object.values(filters).filter(Boolean).length;
   const [sortMode, setSortMode] = useState<SortMode>("date");
   const [viewMode, setViewMode] = useState<"grid" | "list">("list");
   const [browserMode, setBrowserMode] = useState<BrowserMode>("folders");
@@ -81,6 +92,9 @@ export default function LibraryScreen() {
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
 
+  const folderRequestVersion = useRef(0);
+  const folderRequestBusy = useRef(false);
+  const thumbnailAttempts = useRef(new Set<string>());
   const videoRequestVersion = useRef(0);
   const videoRequestBusy = useRef(false);
 
@@ -90,7 +104,7 @@ export default function LibraryScreen() {
     setIsLoadingMore(true);
     try {
       const results = await fetchVideosPage({
-        limit: PAGE_SIZE, offset: 0, mediaType: "video", query, sortMode,
+        limit: PAGE_SIZE, offset: 0, mediaType: "video", query: settledQuery, sortMode, filters,
       });
       if (version !== videoRequestVersion.current) return;
       setPagedVideos(results);
@@ -104,15 +118,15 @@ export default function LibraryScreen() {
         setIsLoadingMore(false);
       }
     }
-  }, [fetchVideosPage, query, sortMode]);
+  }, [fetchVideosPage, settledQuery, sortMode, filters]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (browserMode === "videos") void loadInitialVideos();
     return () => {
       videoRequestVersion.current++;
       videoRequestBusy.current = false;
     };
-  }, [loadInitialVideos, browserMode]);
+  }, [loadInitialVideos, browserMode]));
 
   const loadMoreVideos = useCallback(async () => {
     if (!hasMore || isLoadingMore || videoRequestBusy.current || browserMode !== "videos") return;
@@ -121,7 +135,7 @@ export default function LibraryScreen() {
     setIsLoadingMore(true);
     try {
       const results = await fetchVideosPage({
-        limit: PAGE_SIZE, offset, mediaType: "video", query, sortMode,
+        limit: PAGE_SIZE, offset, mediaType: "video", query: settledQuery, sortMode, filters,
       });
       if (version !== videoRequestVersion.current) return;
       setPagedVideos(prev => {
@@ -142,31 +156,59 @@ export default function LibraryScreen() {
         setIsLoadingMore(false);
       }
     }
-  }, [hasMore, isLoadingMore, browserMode, fetchVideosPage, offset, query, sortMode]);
+  }, [hasMore, isLoadingMore, browserMode, fetchVideosPage, offset, settledQuery, sortMode, filters]);
 
   const loadInitialFolders = useCallback(async () => {
+    const version = ++folderRequestVersion.current;
+    folderRequestBusy.current = true;
     setIsLoadingMoreFolders(true);
-    const [nextFolders, count] = await Promise.all([
-      getFolders(PAGE_SIZE, 0, query),
-      getFolderCount(query),
-    ]);
-    L.db('folders page loaded', { count: nextFolders.length, total: count, offset: 0 });
-    setFolders(nextFolders);
-    setFolderCount(count);
-    setFolderOffset(nextFolders.length);
-    setHasMoreFolders(nextFolders.length < count);
-    setIsLoadingMoreFolders(false);
-  }, [query]);
+    try {
+      const [nextFolders, count] = await Promise.all([
+        getFolders(PAGE_SIZE, 0, settledQuery),
+        getFolderCount(settledQuery),
+      ]);
+      if (version !== folderRequestVersion.current) return;
+      setFolders(nextFolders);
+      setFolderCount(count);
+      setFolderOffset(nextFolders.length);
+      setHasMoreFolders(nextFolders.length > 0 && nextFolders.length < count);
+    } catch (error) {
+      console.warn("Failed to load folders", error);
+    } finally {
+      if (version === folderRequestVersion.current) {
+        folderRequestBusy.current = false;
+        setIsLoadingMoreFolders(false);
+      }
+    }
+  }, [settledQuery]);
 
   const loadMoreFolders = useCallback(async () => {
-    if (!hasMoreFolders || isLoadingMoreFolders || browserMode !== "folders") return;
+    if (!hasMoreFolders || isLoadingMoreFolders || folderRequestBusy.current || browserMode !== "folders") return;
+    const version = folderRequestVersion.current;
+    folderRequestBusy.current = true;
     setIsLoadingMoreFolders(true);
-    const nextFolders = await getFolders(PAGE_SIZE, folderOffset, query);
-    setFolders((prev) => [...prev, ...nextFolders]);
-    setFolderOffset((prev) => prev + nextFolders.length);
-    setHasMoreFolders(folderOffset + nextFolders.length < folderCount);
-    setIsLoadingMoreFolders(false);
-  }, [browserMode, folderCount, folderOffset, hasMoreFolders, isLoadingMoreFolders, query]);
+    try {
+      const nextFolders = await getFolders(PAGE_SIZE, folderOffset, settledQuery);
+      if (version !== folderRequestVersion.current) return;
+      setFolders(prev => {
+        const seen = new Set(prev.map(folder => folder.id));
+        return [...prev, ...nextFolders.filter(folder => {
+          if (seen.has(folder.id)) return false;
+          seen.add(folder.id);
+          return true;
+        })];
+      });
+      setFolderOffset(prev => prev + nextFolders.length);
+      setHasMoreFolders(nextFolders.length > 0 && folderOffset + nextFolders.length < folderCount);
+    } catch (error) {
+      console.warn("Failed to load more folders", error);
+    } finally {
+      if (version === folderRequestVersion.current) {
+        folderRequestBusy.current = false;
+        setIsLoadingMoreFolders(false);
+      }
+    }
+  }, [browserMode, folderCount, folderOffset, hasMoreFolders, isLoadingMoreFolders, settledQuery]);
 
   const recentVideoItems = useMemo(
     () => recentVideos.filter((video) => video.mediaType === "video"),
@@ -180,12 +222,17 @@ export default function LibraryScreen() {
 
   useEffect(() => {
     setShowScrollToTop(false);
-  }, [query, sortMode, browserMode]);
+    setSelectedVideoIds([]);
+  }, [settledQuery, sortMode, browserMode, filters]);
 
   useEffect(() => {
     if (browserMode === "folders") {
       void loadInitialFolders();
     }
+    return () => {
+      folderRequestVersion.current++;
+      folderRequestBusy.current = false;
+    };
   }, [browserMode, loadInitialFolders, videoCount]);
 
   useEffect(() => {
@@ -194,7 +241,8 @@ export default function LibraryScreen() {
         (video) =>
           !video.isClip &&
           !video.thumbnail &&
-          !video.thumbnailHash
+          !video.thumbnailHash &&
+          !thumbnailAttempts.current.has(video.id)
       )
       .slice(0, 8);
 
@@ -205,17 +253,18 @@ export default function LibraryScreen() {
     let cancelled = false;
 
     void (async () => {
+      let changed = false;
       for (const video of candidates) {
-        if (cancelled) return;
-
-        const updated = await ensureVideoThumbnail(video.id);
-
-        if (!updated || cancelled) {
-          continue;
+        if (cancelled) break;
+        if (thumbnailAttempts.current.size >= 256) thumbnailAttempts.current.clear();
+        thumbnailAttempts.current.add(video.id);
+        try {
+          changed = (await ensureVideoThumbnail(video.id)) || changed;
+        } catch (error) {
+          console.warn("Thumbnail generation skipped", error);
         }
-
-        await reloadVideos();
       }
+      if (changed && !cancelled) await reloadVideos().catch(error => console.warn("Thumbnail refresh failed", error));
     })();
 
     return () => {
@@ -280,12 +329,17 @@ export default function LibraryScreen() {
           onPress: async () => {
             const ids = [...selectedVideoIds];
             clearSelection();
-            await removeVideos(ids, "temporary");
+            try {
+              await removeVideos(ids, "temporary");
+              await loadInitialVideos();
+            } catch (error) {
+              Alert.alert("Could not remove selected items", error instanceof Error ? error.message : "Please retry.");
+            }
           },
         },
       ]
     );
-  }, [selectedVideoIds, removeVideos, clearSelection]);
+  }, [selectedVideoIds, removeVideos, clearSelection, loadInitialVideos]);
 
   const handleAddToPlaylist = useCallback((playlistId: string) => {
     const ids = [...selectedVideoIds];
@@ -295,6 +349,7 @@ export default function LibraryScreen() {
   }, [selectedVideoIds, addVideosToPlaylist, clearSelection]);
 
   const handleRefresh = () => {
+    thumbnailAttempts.current.clear();
     L.sync('manual refresh triggered');
     void refreshDeviceVideos();
   };
@@ -496,7 +551,7 @@ export default function LibraryScreen() {
             <Text style={[styles.countLabel, { color: colors.textSecondary }]}>
               {selectionMode
                 ? `${selectedVideoIds.length} picked`
-                : `${browserMode === "folders" ? folderCount : videoCount} results`}
+                : browserMode === "folders" ? `${folderCount} results` : `${pagedVideos.length}${hasMore ? "+" : ""} loaded`}
             </Text>
           </View>
 
@@ -524,6 +579,37 @@ export default function LibraryScreen() {
                   </Text>
                 </Pressable>
               ))}
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: filtersOpen }} onPress={() => setFiltersOpen(v => !v)}
+                style={[styles.sortChip, { borderColor: colors.border, backgroundColor: activeFilterCount ? colors.primary : colors.card }]}>
+                <Text style={[styles.sortChipText, { color: activeFilterCount ? "#fff" : colors.textSecondary }]}>Filters{activeFilterCount ? ` (${activeFilterCount})` : ""}</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {browserMode === "videos" && filtersOpen ? (
+            <View style={{ gap: 10, paddingVertical: 8 }}>
+              {([
+                ["format", "Format", [["mp4", "MP4"], ["mkv", "MKV"], ["avi", "AVI"], ["webm", "WEBM"], ["mov", "MOV"]]],
+                ["duration", "Duration", [["short", "<5 min"], ["medium", "5–30 min"], ["long", "30+ min"]]],
+                ["size", "Size", [["small", "<100 MiB"], ["medium", "100 MiB–1 GiB"], ["large", "1 GiB+"]]],
+                ["watched", "Playback", [["watched", "Played"], ["unwatched", "Unplayed"]]],
+              ] as const).map(([key, label, choices]) => (
+                <View key={key} style={{ gap: 5 }}>
+                  <Text style={[styles.countLabel, { color: colors.textSecondary }]}>{label}</Text>
+                  <View style={styles.sortRow}>
+                    {choices.map(([value, title]) => {
+                      const selected = filters[key] === value;
+                      return <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected }}
+                        onPress={() => setFilters(prev => ({ ...prev, [key]: selected ? undefined : value }))}
+                        style={[styles.sortChip, { minHeight: 44, justifyContent: "center", borderColor: colors.border, backgroundColor: selected ? colors.primary : colors.card }]}>
+                        <Text style={[styles.sortChipText, { color: selected ? "#fff" : colors.textSecondary }]}>{title}</Text>
+                      </Pressable>;
+                    })}
+                  </View>
+                </View>
+              ))}
+              <Pressable accessibilityRole="button" onPress={() => setFilters({})} style={{ minHeight: 44, justifyContent: "center" }}>
+                <Text style={{ color: colors.primary }}>Clear all filters</Text>
+              </Pressable>
             </View>
           ) : null}
 
@@ -577,12 +663,14 @@ export default function LibraryScreen() {
             <View style={styles.listHost}>
               <FlashList
                 data={folders}
-                estimatedItemSize={80}
+                key={`folders-${viewMode}-${viewMode === "grid" ? gridColumns : 1}`}
+                numColumns={viewMode === "grid" ? gridColumns : 1}
+                estimatedItemSize={viewMode === "grid" ? 156 : 90}
                 keyExtractor={(item) => item.id}
                 onEndReached={loadMoreFolders}
                 onEndReachedThreshold={0.5}
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ ...styles.list, paddingBottom: bottomPad }}
+                contentContainerStyle={{ ...styles.list, paddingBottom: bottomPad, ...(viewMode === "grid" ? styles.gridList : {}) }}
                 refreshControl={
                   <RefreshControl
                     refreshing={isRefreshing}
@@ -591,10 +679,9 @@ export default function LibraryScreen() {
                   />
                 }
                 renderItem={({ item }) => (
-                  <FolderCard 
-                    folder={item} 
-                    onLongPress={handleFolderLongPress}
-                  />
+                  <View style={viewMode === "grid" ? styles.gridItem : null}>
+                    <FolderCard folder={item} grid={viewMode === "grid"} onLongPress={handleFolderLongPress} />
+                  </View>
                 )}
               />
             </View>
@@ -612,10 +699,10 @@ export default function LibraryScreen() {
           >
             <EmptyState
               icon={query ? "search" : "film"}
-              title={query ? "No Results" : "Library Empty"}
+              title={query || activeFilterCount ? "No Results" : "Library Empty"}
               subtitle={
-                query
-                  ? `No media matching "${query}"`
+                query || activeFilterCount
+                  ? "No media matches your search and filters."
                   : "Add or sync audio and video from your device to build your library"
               }
             />
@@ -624,7 +711,7 @@ export default function LibraryScreen() {
           <View style={styles.listHost}>
             <FlashList
               ref={flashListRef}
-              estimatedItemSize={viewMode === "grid" ? 210 : 90}
+              estimatedItemSize={viewMode === "grid" ? 180 : 90}
               onScroll={handleScroll}
               scrollEventThrottle={16}
               data={pagedVideos}
@@ -632,8 +719,8 @@ export default function LibraryScreen() {
               onEndReachedThreshold={0.5}
               extraData={selectedVideoIds}
               keyExtractor={(item) => item.id}
-              numColumns={viewMode === "grid" ? 2 : 1}
-              key={viewMode}
+              numColumns={viewMode === "grid" ? gridColumns : 1}
+              key={`videos-${viewMode}-${viewMode === "grid" ? gridColumns : 1}`}
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{
                 ...styles.list,
@@ -652,6 +739,7 @@ export default function LibraryScreen() {
                   <VideoCard
                     video={item}
                     compact={viewMode === "list"}
+                    grid={viewMode === "grid"}
                     onPress={selectionMode ? () => toggleSelection(item.id) : () => {
                       L.nav('open player (list)', { id: item.id, title: item.title });
                       setCurrentVideo(item);

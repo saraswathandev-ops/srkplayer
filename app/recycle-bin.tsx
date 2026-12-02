@@ -101,9 +101,14 @@ export default function RecycleBinScreen() {
         onPress: async () => {
           handleCancelSelection();
           setLoading(true);
-          await restoreVideos(ids);
-          await reloadVideos();
-          await loadDeletedVideos();
+          try {
+            await restoreVideos(ids);
+            await reloadVideos();
+          } catch (error) {
+            Alert.alert("Restore failed", error instanceof Error ? error.message : "Please retry.");
+          } finally {
+            await loadDeletedVideos();
+          }
         },
       },
     ]);
@@ -114,7 +119,7 @@ export default function RecycleBinScreen() {
     const count = ids.length;
     Alert.alert(
       "Permanent Delete",
-      `Are you sure you want to PERMANENTLY delete ${count} items? This cannot be undone.`,
+      `Remove ${count} library entries permanently? Files inside app storage will also be deleted. Other original files are retained. This cannot be undone.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -123,8 +128,13 @@ export default function RecycleBinScreen() {
           onPress: async () => {
             handleCancelSelection();
             setLoading(true);
-            await removeVideos(ids, "permanent");
-            await loadDeletedVideos();
+            try {
+              await removeVideos(ids, "permanent");
+            } catch (error) {
+              Alert.alert("Removal incomplete", error instanceof Error ? error.message : "Please retry.");
+            } finally {
+              await loadDeletedVideos();
+            }
           },
         },
       ]
@@ -137,7 +147,7 @@ export default function RecycleBinScreen() {
     }
     Alert.alert(
       "Empty Recycle Bin",
-      "Are you sure you want to permanently delete ALL items in the recycle bin? This action cannot be undone.",
+      "Remove all recycled library entries permanently? App-owned files will also be deleted; external originals are retained. This cannot be undone.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -145,8 +155,13 @@ export default function RecycleBinScreen() {
           style: "destructive",
           onPress: async () => {
             setLoading(true);
-            await emptyRecycleBin();
-            await loadDeletedVideos();
+            try {
+              await emptyRecycleBin();
+            } catch (error) {
+              Alert.alert("Removal incomplete", error instanceof Error ? error.message : "Please retry.");
+            } finally {
+              await loadDeletedVideos();
+            }
           },
         },
       ]
@@ -222,7 +237,7 @@ export default function RecycleBinScreen() {
               <EmptyState
                 icon="trash-2"
                 title="Recycle Bin is Empty"
-                subtitle="Items you temporarily delete will appear here."
+                subtitle="Items removed from your library appear here. Original files stay in storage until explicitly deleted where supported."
               />
             }
             renderItem={({ item }) => (
@@ -232,7 +247,17 @@ export default function RecycleBinScreen() {
                   compact
                   selectionMode={selectionMode}
                   selected={selectedIds.has(item.id)}
-                  onPress={selectionMode ? () => toggleSelection(item.id) : undefined}
+                  onPress={selectionMode ? () => toggleSelection(item.id) : () => {
+                    Alert.alert("Restore item?", item.title, [
+                      { text: "Cancel", style: "cancel" },
+                      { text: "Restore", onPress: async () => {
+                        setLoading(true);
+                        try { await restoreVideo(item.id); }
+                        catch (error) { Alert.alert("Restore failed", error instanceof Error ? error.message : "Please retry."); }
+                        finally { await loadDeletedVideos(); }
+                      } },
+                    ]);
+                  }}
                   onLongPress={handleLongPress}
                   trailing={
                     selectionMode ? undefined : (

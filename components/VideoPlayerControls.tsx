@@ -15,18 +15,20 @@ import {
 } from "react-native";
 import ReAnimated, { Easing, useAnimatedStyle, useSharedValue, withTiming, cancelAnimation } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ui } from "@/constants/ui";
 import { formatDuration } from "@/utils/formatters";
 import { PlayerControlSheet, type PlayerControlAction } from "@/components/player/PlayerControlSheet";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
 const LOCK_HOLD_UNLOCK_MS = 1000;
 const TIMELINE_SEEK_STEP_SECONDS = 10;
-const PLAYER_ACCENT = "#B5A3FF";
+const PLAYER_ACCENT = ui.player.accent;
 
-const PLAYER_UI = { spacing: { sm: 8, md: 12, lg: 16 }, controls: { touch: 48, utility: 44, play: 56, skip: 44 }, timeline: { track: 4, thumb: 14, touch: 44 } };
+const PLAYER_UI = { spacing: ui.space, controls: { touch: ui.touch, utility: ui.touch, play: 56, skip: ui.touch }, timeline: { track: 4, thumb: 14, touch: ui.touch } };
 const TRANSPORT_GAP = 2;
 const UTILITY_GAP = 4;
-const TRANSPORT_WIDTH = PLAYER_UI.controls.play + 2 * (PLAYER_UI.controls.skip + TRANSPORT_GAP);
+const TRANSPORT_WIDTH = PLAYER_UI.controls.play + 4 * (PLAYER_UI.controls.skip + TRANSPORT_GAP);
+const COMPACT_TRANSPORT_WIDTH = PLAYER_UI.controls.play + 2 * (PLAYER_UI.controls.skip + TRANSPORT_GAP);
 
 type Props = {
   mediaType: "video" | "audio";
@@ -58,6 +60,13 @@ type Props = {
   onSpeedChange: () => void;
   onToggleMute: () => void;
   onToggleLoop: () => void;
+  abStart?: number;
+  abEnd?: number;
+  onOpenChapters?: () => void;
+  chapterLabel?: string;
+  onMarkAbStart?: () => void;
+  onMarkAbEnd?: () => void;
+  onClearAb?: () => void;
   onToggleContentFit: () => void;
   onToggleUtilityRail: () => void;
   onToggleQuickActions: () => void;
@@ -116,6 +125,8 @@ export function VideoPlayerControls({
   onSpeedChange,
   onToggleMute,
   onToggleLoop,
+  abStart, abEnd, onMarkAbStart, onMarkAbEnd, onClearAb,
+  onOpenChapters, chapterLabel,
   onToggleContentFit,
   onToggleUtilityRail,
   onToggleQuickActions,
@@ -148,6 +159,8 @@ export function VideoPlayerControls({
   const [barWidth, setBarWidth] = useState(0);
   const [unlockHoldProgress, setUnlockHoldProgress] = useState(0);
   const [aspectPickerVisible, setAspectPickerVisible] = useState(false);
+  const [fineSeek, setFineSeek] = useState(false);
+  const seekStep = fineSeek ? 1 : TIMELINE_SEEK_STEP_SECONDS;
   const isAudioMode = mediaType === "audio";
   const unlockHoldTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unlockHoldInterval = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -257,7 +270,15 @@ export function VideoPlayerControls({
     2 * PLAYER_UI.controls.utility,
     PLAYER_UI.controls.touch + Math.max(PLAYER_UI.controls.utility, Math.ceil(42 * fontScale) + 8),
   ) + UTILITY_GAP;
-  const stackBottomControls = !isLocked && safeWidth - 2 * horizontalPadding < TRANSPORT_WIDTH + 2 * sideWidth;
+  const availableWidth = safeWidth - 2 * horizontalPadding;
+  const showQuickSeek = availableWidth >= TRANSPORT_WIDTH;
+  const showTopShortcuts = !isAudioMode && availableWidth >= 312;
+  const showTopAudio = showTopShortcuts && availableWidth >= 400;
+  const stackBottomControls = !isLocked && availableWidth < (showQuickSeek ? TRANSPORT_WIDTH : COMPACT_TRANSPORT_WIDTH) + 2 * sideWidth;
+  const seekBy = (delta: number) => {
+    if (safeDuration <= 0) return;
+    onSeek(Math.min(safeDuration, Math.max(0, safePosition + delta)));
+  };
 
   const bottomBarGesture = useMemo(
     () =>
@@ -317,6 +338,26 @@ export function VideoPlayerControls({
       onPress: () => triggerAction(onToggleLoop),
       active: loopMode !== "none",
     });
+    add("Playback", {
+      key: "seek-step", title: "Seek step", value: fineSeek ? "Fine · 1 second" : "Quick · 10 seconds",
+      onPress: () => setFineSeek(current => !current), active: fineSeek,
+    });
+    if (onOpenChapters) add("Playback", {
+      key: "chapters", title: "Chapters", value: chapterLabel || "Jump to chapter", onPress: () => triggerAction(onOpenChapters),
+    });
+    if (onMarkAbStart) {
+      add("Playback", {
+        key: "ab-a", title: "A–B repeat · Set A", value: abStart === undefined ? "Choose start at current position" : formatDuration(abStart),
+        active: abStart !== undefined, onPress: () => triggerAction(onMarkAbStart),
+      });
+      add("Playback", {
+        key: "ab-b", title: "A–B repeat · Set B", value: abEnd === undefined ? "Choose end at current position" : formatDuration(abEnd),
+        active: abEnd !== undefined, disabled: !onMarkAbEnd, onPress: () => triggerAction(onMarkAbEnd),
+      });
+      if (onClearAb) add("Playback", {
+        key: "ab-clear", title: "Clear A–B repeat", value: abEnd === undefined ? "Start marked" : "Repeat active", onPress: () => triggerAction(onClearAb),
+      });
+    }
     add("Audio & subtitles", {
       key: "mute",
       title: "Mute",
@@ -451,6 +492,7 @@ export function VideoPlayerControls({
     });
     return Object.values(sections).flat();
   }, [
+    abStart, abEnd, onMarkAbStart, onMarkAbEnd, onClearAb, onOpenChapters, chapterLabel, fineSeek,
     audioTrackLabel, backgroundPlay, decoderMode, forcedAspectRatio, isAudioMode, isMuted, loopIcon,
     loopLabel, loopMode, nightMode, orientationLabel, sleepTimerRemaining, speed, trimLabel, volumeBoost,
     zoomLabel, onConvertAudioAction, onCycleAudioTrack, onCycleDecoderMode, onCycleOrientation,
@@ -522,6 +564,32 @@ export function VideoPlayerControls({
           <View style={styles.topTextBlock}>
             <Text style={styles.title} numberOfLines={isShortLandscape ? 1 : 2}>{title}</Text>
           </View>
+          {!isLocked && showTopShortcuts ? (
+            <>
+              {onCycleDecoderMode ? (
+                <Pressable accessibilityRole="button"
+                  accessibilityLabel={`Decoder, ${decoderMode ?? "Auto"}`}
+                  onPress={() => triggerAction(onCycleDecoderMode)}
+                  style={({ pressed }) => [styles.iconBtn, pressed && styles.iconBtnPressed]}>
+                  <Text style={styles.speedPillText}>{decoderMode ?? "Auto"}</Text>
+                </Pressable>
+              ) : null}
+              {onOpenSubtitles ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Subtitles"
+                  onPress={() => triggerAction(onOpenSubtitles)}
+                  style={({ pressed }) => [styles.iconBtn, pressed && styles.iconBtnPressed]}>
+                  <MaterialCommunityIcons name="subtitles-outline" size={22} color="#fff" />
+                </Pressable>
+              ) : null}
+              {showTopAudio && onCycleAudioTrack ? (
+                <Pressable accessibilityRole="button" accessibilityLabel={`Audio track, ${audioTrackLabel ?? "Auto"}`}
+                  onPress={() => triggerAction(onCycleAudioTrack)}
+                  style={({ pressed }) => [styles.iconBtn, pressed && styles.iconBtnPressed]}>
+                  <Feather name="headphones" size={21} color="#fff" />
+                </Pressable>
+              ) : null}
+            </>
+          ) : null}
           {!isLocked ? (
             <Pressable
               accessibilityRole="button"
@@ -535,9 +603,7 @@ export function VideoPlayerControls({
           ) : null}
         </View>
 
-        {/* Controls stay anchored to the top bar. The three-dot button is the
-            single utility entry point; advanced actions open from it instead
-            of creating a second control row below the title. */}
+        {/* Common actions remain one tap away; overflow retains all advanced actions. */}
       </View>
 
       <PlayerControlSheet
@@ -564,7 +630,7 @@ export function VideoPlayerControls({
               accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
               onAccessibilityAction={({ nativeEvent: { actionName } }) => {
                 if (!timelineEnabled || (actionName !== "increment" && actionName !== "decrement")) return;
-                const delta = actionName === "increment" ? TIMELINE_SEEK_STEP_SECONDS : -TIMELINE_SEEK_STEP_SECONDS;
+                const delta = actionName === "increment" ? seekStep : -seekStep;
                 onSeek(Math.min(safeDuration, Math.max(0, safePosition + delta)));
               }}
               onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
@@ -575,6 +641,10 @@ export function VideoPlayerControls({
                   <Text style={styles.seekPreviewText}>{formatDuration(previewProgress * safeDuration)}</Text>
                 </View>
               ) : null}
+              <View style={styles.timeRow} pointerEvents="none" accessible={false}>
+                <Text style={styles.timeText}>{formatDuration(progress * safeDuration)}</Text>
+                <Text style={styles.timeDur}>{formatDuration(safeDuration)}</Text>
+              </View>
               <View style={styles.progressTrack} pointerEvents="none">
                 <View style={[styles.progressFill, { width: `${progress * 100}%` as const }]} />
                 <View style={[styles.progressThumb, { left: `${progress * 100}%` as const }]} />
@@ -651,6 +721,14 @@ export function VideoPlayerControls({
             <Ionicons name="play-skip-back" size={25} color={onPrev ? "#fff" : "rgba(255,255,255,0.28)"} />
           </Pressable>
 
+          {showQuickSeek ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={`Rewind ${seekStep} seconds`}
+              accessibilityState={{ disabled: safeDuration <= 0 }}
+              disabled={safeDuration <= 0} onPress={() => triggerAction(() => seekBy(-seekStep))}
+              style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed, safeDuration <= 0 && styles.centerSkipBtnDisabled]}>
+              <MaterialCommunityIcons name={fineSeek ? "rewind" : "rewind-10"} size={25} color="#fff" />
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={isPlaying ? "Pause" : "Play"}
@@ -665,6 +743,14 @@ export function VideoPlayerControls({
             />
           </Pressable>
 
+          {showQuickSeek ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={`Forward ${seekStep} seconds`}
+              accessibilityState={{ disabled: safeDuration <= 0 }}
+              disabled={safeDuration <= 0} onPress={() => triggerAction(() => seekBy(seekStep))}
+              style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed, safeDuration <= 0 && styles.centerSkipBtnDisabled]}>
+              <MaterialCommunityIcons name={fineSeek ? "fast-forward" : "fast-forward-10"} size={25} color="#fff" />
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Next video"
@@ -686,8 +772,7 @@ export function VideoPlayerControls({
           <View style={[styles.sideControls, styles.rightControls, stackBottomControls && styles.sideControlsStacked]}>
           {!isLocked ? (
             <>
-              {speed !== 1 ? (
-                <Pressable
+              <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Playback speed, ${speed} times`}
                   onPress={() => triggerAction(onSpeedChange)}
@@ -695,7 +780,6 @@ export function VideoPlayerControls({
                 >
                   <Text style={styles.speedPillText}>{speed}x</Text>
                 </Pressable>
-              ) : null}
               {!isAudioMode ? (
                 <Pressable
                   accessibilityRole="button"
@@ -975,9 +1059,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: PLAYER_UI.controls.play / 2,
-    backgroundColor: "rgba(95,76,156,0.82)",
+    backgroundColor: ui.player.surface,
     borderWidth: 1,
-    borderColor: "rgba(220,210,255,0.65)",
+    borderColor: "rgba(255,255,255,0.30)",
   },
   centerPlayBtnPressed: {
     backgroundColor: "rgba(255,255,255,0.26)",
@@ -1039,7 +1123,7 @@ const styles = StyleSheet.create({
   },
   progressContainer: {
     minHeight: PLAYER_UI.timeline.touch,
-    paddingVertical: 20,
+    paddingVertical: ui.space.sm,
     justifyContent: "center",
   },
   progressTrack: {
@@ -1110,6 +1194,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
+  timeRow: { flexDirection: "row", justifyContent: "space-between", marginBottom: ui.space.sm },
   timeText: {
     color: "#fff",
     fontSize: 13,

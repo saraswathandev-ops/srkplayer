@@ -1,0 +1,65 @@
+# SRKPlayer V3 — Smart video player modernization
+Date: 2026-12-02. Baseline V2 head 882ec6e. Proposal, not implemented or device-certified. Original design inspired by familiar MX Player, YouTube and VLC interactions; no proprietary code/assets.
+ 
+## Objectives
+Fast, predictable local video playback with one session owner, original adaptive glass UI and accessible alternatives for every gesture. Preserve existing decoder selection, audio/subtitle tracks, sync offsets, A–B repeat and chapters. Avoid rebuilding working features.
+
+## UX specification
+- Top: back, ellipsized title, actual resolution/decoder capability, CC/audio settings, overflow.
+- Center: previous, rewind, play/pause, forward, next; hide unavailable actions.
+- Bottom: elapsed/remaining, buffered progress, chapter markers, preview bubble, speed, fit/zoom, lock and PiP. In portrait use a bottom sheet; landscape use compact rails; respect insets and 48dp touch targets.
+- Auto-hide only during playback when no dialog, drag, TalkBack focus or lock affordance needs visibility. Pause keeps controls visible. Reduced-motion and high contrast support.
+- Settings sheet: speed presets and custom rate, fit/fill/original, aspect ratio, audio track, subtitles, decoder, audio/subtitle offset, repeat, chapters, sleep timer and supported enhancements.
+- Queue panel: next/previous, current item, autoplay toggle, reorder upcoming items, resume per file; never expose private media.
+
+## Gesture contract
+| Gesture | Action | Guard |
+|---|---|---|
+| Single tap | toggle overlays | wait for double-tap decision; no action on interactive child |
+| Double tap L/R | configurable 5/10/15/30s relative seek | accumulate burst with one target and clamped range |
+| Horizontal drag | seek preview; commit on release | dead zone, axis lock, cancel restores prior target |
+| Left/right vertical drag | brightness/volume | clamp, exclude system edges, coalesce writes |
+| Pinch | anchored zoom | two fingers, bounded scale, no simultaneous seek |
+| Two-finger pan | translate zoomed content | only zoomed, clamp viewport |
+| Hold | temporary 2x | restore prior speed on finalize, cancellation, app state or session change |
+| Swipe down center | minimize when supported | disabled in lock/zoom, no accidental dismiss |
+| Lock | suppress surface gestures | always show explicit accessible unlock |
+| Timeline drag | preview timestamps/chapter/artwork | separate gesture owner; no surface pan |
+
+## Architecture
+```mermaid
+flowchart TD
+  A[Native gesture surface] --> B[Gesture arbitration]
+  C[Accessible controls] --> D[Playback command coordinator]
+  B --> D
+  B --> E[HUD and preview]
+  D --> F[Session and capability guard]
+  F --> G[VideoSurface VLC or Media3]
+  G --> H[Playback state snapshot]
+  H --> E
+  H --> C
+  H --> I[Progress persistence]
+```
+Reuse hooks/usePlayerGestures.ts, components/player/PlayerGestureLayer.tsx, PlayerGestureHud.tsx, VideoPlayerControls.tsx, VideoSurface.tsx and app/player.tsx. Existing hook uses Exclusive pinch/long press/pan/tap with JS callbacks; audit long press cancellation and native event load first. Move transient preview/animation to UI-thread shared values where safe, coalesce native volume/brightness calls and isolate React progress rendering. Session generation guards all async callbacks. Feature flags for experimental gestures. No new dependency without license and build review.
+
+## Ordered implementation
+| ID | Priority | Deliverable | Acceptance |
+|---|---|---|---|
+| V3-01 | P0 | Baseline audit and playback command arbitration | exact-head build passes; document engines and existing gestures; one active session |
+| V3-02 | P0 | Responsive glass overlay and overflow | 320/360/412dp, portrait/landscape, safe areas, 48dp, contrast, font scaling |
+| V3-03 | P0 | Single/double tap state machine and accumulated seek | one seek target per burst, no accidental overlay toggles, clamp duration |
+| V3-04 | P0 | Directional gesture arbitration and cancellation | 20 repetitions per gesture, zero wrong-axis action in scripted cases |
+| V3-05 | P1 | Hold-to-2x and restore | prior speed restored on cancel, lock, background, source switch |
+| V3-06 | P1 | Pinch/anchored pan and fit modes | no blank gaps or accidental seek; reset zoom per file |
+| V3-07 | P1 | Seek preview and chapters | bounded cache, timestamp fallback, no decoding during every drag; no network fetch for local videos |
+| V3-08 | P1 | Smart next/queue, autoplay and resume | preserve exact item/time, autoplay configurable, skip unsupported items with feedback |
+| V3-09 | P1 | Capability-aware track/settings sheet | truthful engine labels, CC/audio/sync/AB/chapter controls, unsupported disabled |
+| V3-10 | P1 | PiP/minimize transition | depends on V2-09; one media session, no audio duplication |
+| V3-11 | P1 | Gesture customization and accessibility | toggles, sensitivity, invert, seek interval, reset, TalkBack alternatives |
+| V3-12 | P0 | Performance and regression release gate | compare baseline; APK installed and tested; no critical regression |
+
+## Measurable targets (not measured)
+60Hz target frame budget 16.7ms; gesture HUD p95 feedback <=100ms; local seek p95 <=500ms on supported 1080p files; no stale seek after session swap; no unbounded preview cache (max 32 images); no sustained memory growth over 30 minutes; record actual p50/p95 and device/codec/engine. Test low-memory Android and a midrange device, 480p/1080p/4K, MP4/MKV, rotation, lock, interruptions, rapid track changes, malformed media and inaccessible URIs. Never claim frame-perfect decoding without engine support.
+
+## Delivery
+Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/Notion only. Run npm ci, npm run typecheck, npm run lint, web bundle and Android APK workflow. Keep prior successful APK and rollback via revert. Do not bypass required CI or claim device testing from build logs.

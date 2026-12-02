@@ -9,6 +9,8 @@ export type ImageSource =
 export type VideoThumbnailSource = string | ImageSource;
 
 export type SortMode = "name" | "date" | "size";
+export type LibraryFilters = { format?: "mp4" | "mkv" | "avi" | "webm" | "mov"; duration?: "short" | "medium" | "long"; size?: "small" | "medium" | "large"; watched?: "watched" | "unwatched" };
+export type MediaPageOptions = { limit: number; offset: number; mediaType?: MediaType; query?: string; sortMode?: SortMode; filters?: LibraryFilters };
 export type MediaType = "video" | "audio";
 export type VideoDeleteMode = "temporary" | "permanent";
 export const FONT_SIZE_OPTIONS = ["small", "medium", "large"] as const;
@@ -83,6 +85,8 @@ export type VideoItem = {
   isClip?: boolean;
   clipStart?: number;
   clipEnd?: number;
+  videoWidth?: number;
+  videoHeight?: number;
 };
 
 export type PlaybackProgress = {
@@ -183,7 +187,7 @@ export type PlayerContextType = {
   ) => Promise<{ added: number; total: number }>;
   stats: LibraryStats | null;
   videoCount: number;
-  fetchVideosPage: (options: { limit: number; offset: number; mediaType?: MediaType; query?: string; sortMode?: SortMode }) => Promise<VideoItem[]>;
+  fetchVideosPage: (options: MediaPageOptions) => Promise<VideoItem[]>;
   fetchRecentVideos: (limit?: number, offset?: number) => Promise<VideoItem[]>;
   fetchContinueWatching: (limit?: number, offset?: number) => Promise<VideoItem[]>;
   fetchFavorites: (limit?: number, offset?: number) => Promise<VideoItem[]>;
