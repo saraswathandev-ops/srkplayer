@@ -40,6 +40,7 @@ export function setPlayerSession(
   player: SharedVideoPlayer,
   videoId: string | null
 ) {
+  if (session && session.player !== player) releasePlayerSession(session.player);
   session = { player, videoId };
   return session;
 }

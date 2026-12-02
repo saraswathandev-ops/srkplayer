@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 
 /** Each mounted source/engine generation owns its asynchronous callbacks. */
 export function usePlaybackSessionGuard(key: string) {
@@ -10,5 +10,5 @@ export function usePlaybackSessionGuard(key: string) {
       if (active.current === generation) active.current = null;
     };
   }, [generation]);
-  return () => active.current === generation;
+  return useCallback(() => active.current === generation, [generation]);
 }
