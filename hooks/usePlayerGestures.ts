@@ -50,8 +50,7 @@ type UsePlayerGesturesOptions = {
   onBrightnessChange: (value: number) => void;
   onZoomChange: (value: number) => void;
   onModeChange?: (mode: GestureMode | null) => void;
-  onLongPressStart?: () => void;
-  onLongPressEnd?: () => void;
+  onHoldSpeedChange?: (active: boolean) => void;
 };
 
 function clamp(value: number, min: number, max: number) {
@@ -96,11 +95,19 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
   latest.current = options;
   const pinchStart = useRef(minZoom);
 
-  const { gesture, startPanLifecycle } = useMemo(() => {
+  const { gesture, startGestureLifecycle } = useMemo(() => {
     let panState: PanState | null = null;
+    let holdEligible = false;
+    let holdSpeedActive = false;
     let active = false;
     let foreground = false;
     const canPan = () => active && foreground && enabled && !locked;
+    const finishHold = () => {
+      holdEligible = false;
+      if (!holdSpeedActive) return;
+      holdSpeedActive = false;
+      latest.current.onHoldSpeedChange?.(false);
+    };
     const isSystemEdge = (x: number, y: number) =>
       x < SYSTEM_EDGE_GUTTER || x > viewportWidth - SYSTEM_EDGE_GUTTER ||
       y > viewportHeight - SYSTEM_EDGE_GUTTER;
@@ -230,28 +237,38 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
       .minDuration(650)
       .maxDistance(10)
       .runOnJS(true)
-      .onStart(() => {
-        latest.current.onLongPressStart?.();
+      .onBegin(() => {
+        holdEligible = canPan();
       })
-      .onEnd(() => {
-        latest.current.onLongPressEnd?.();
-      });
+      .onTouchesDown(event => {
+        if (event.numberOfTouches > 1) finishHold();
+      })
+      .onStart(event => {
+        if (!holdEligible || !canPan() || holdSpeedActive || event.numberOfPointers !== 1) return;
+        holdSpeedActive = true;
+        latest.current.onHoldSpeedChange?.(true);
+      })
+      .onFinalize(finishHold);
 
     // Priority is intentional: pinch -> long press -> directional pan -> tap.
     // This prevents a multi-touch gesture from becoming a seek/volume swipe.
     return {
       gesture: Gesture.Exclusive(pinch, longPress, pan, tap),
-      startPanLifecycle: () => {
+      startGestureLifecycle: () => {
         active = true;
         foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
         const subscription = AppState.addEventListener("change", state => {
           foreground = state === "active";
-          if (!foreground) finishPan(false);
+          if (!foreground) {
+            finishPan(false);
+            finishHold();
+          }
         });
         return () => {
           active = false;
           subscription.remove();
           finishPan(false);
+          finishHold();
         };
       },
     };
@@ -269,6 +286,6 @@ export function usePlayerGestures(options: UsePlayerGesturesOptions) {
     verticalSensitivityPx,
   ]);
 
-  useLayoutEffect(startPanLifecycle, [startPanLifecycle]);
+  useLayoutEffect(startGestureLifecycle, [startGestureLifecycle]);
   return gesture;
 }

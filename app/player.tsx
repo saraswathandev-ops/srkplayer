@@ -548,7 +548,7 @@ export default function PlayerScreen() {
   const [showDiscoveryHints, setShowDiscoveryHints] = useState(false);
   const [autoPlayCountdown, setAutoPlayCountdown] = useState<number | null>(null);
   const [autoPlayTarget, setAutoPlayTarget] = useState<VideoItem | null>(null);
-  const [longPressActive, setLongPressActive] = useState(false);
+  const [holdSpeedSession, setHoldSpeedSession] = useState<string | null>(null);
   const [activeGestureMode, setActiveGestureMode] = useState<GestureMode | null>(null);
   const gestureBarHideRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
@@ -600,11 +600,9 @@ export default function PlayerScreen() {
   const queueListRef = useRef<FlatList<(typeof videos)[number]> | null>(null);
   const orientationManagedRef = useRef(false);
   const autoPlayCountdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const discoveryHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hideDiscoveryHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backgroundHandoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const longPressStartSpeedRef = useRef<number>(1);
   const volumeBoostRef = useRef(1);
   const currentIndexRef = useRef(-1);
   const videoQueueRef = useRef<VideoItem[]>([]);
@@ -859,6 +857,7 @@ export default function PlayerScreen() {
   );
   const trackSheetSession = JSON.stringify([videoId, validatedPlaybackUri, useLibVlc, effectiveSoftwareDecoding]);
   const isCurrentPlaybackSession = usePlaybackSessionGuard(trackSheetSession);
+  const holdSpeedActive = holdSpeedSession === trackSheetSession && !isLocked;
   useLayoutEffect(() => {
     pendingSeekAbsoluteRef.current = null;
   }, [playbackUri, videoId]);
@@ -2362,24 +2361,6 @@ export default function PlayerScreen() {
     setAutoPlayCountdown(null);
   }, []);
 
-  const handleLongPressStart = useCallback(() => {
-    if (!player || isLocked) return;
-    longPressStartSpeedRef.current = speed;
-    setLongPressActive(true);
-    setSpeed(2);
-    if (player) player.playbackRate = 2;
-    showHud("seek", "2× Speed", 1);
-  }, [player, isLocked, speed, showHud]);
-
-  const handleLongPressEnd = useCallback(() => {
-    if (!longPressActive) return;
-    setLongPressActive(false);
-    const restoreSpeed = longPressStartSpeedRef.current;
-    setSpeed(restoreSpeed);
-    if (player) player.playbackRate = restoreSpeed;
-    showHud("seek", `${restoreSpeed}× Speed`, restoreSpeed / 2);
-  }, [longPressActive, player, showHud]);
-
   const handleScreenshot = useCallback(async () => {
     if (!player) return;
     if (isAudioMode) {
@@ -2919,8 +2900,14 @@ export default function PlayerScreen() {
         }, 800);
       }
     },
-    onLongPressStart: handleLongPressStart,
-    onLongPressEnd: handleLongPressEnd,
+    onHoldSpeedChange: active => {
+      if (!active) {
+        setHoldSpeedSession(null);
+      } else if (validatedPlaybackUri && isCurrentPlaybackSession()) {
+        cancelTaps();
+        setHoldSpeedSession(trackSheetSession);
+      }
+    },
   });
 
 const displayedPosition = seekPreviewPosition ?? position;
@@ -3190,7 +3177,7 @@ const displayedPosition = seekPreviewPosition ?? position;
               playWhenInactive={settings.backgroundPlay}
               ignoreSilentSwitch="ignore"
               repeat={!abActive && (player?.loop ?? false)}
-              rate={speed}
+              rate={holdSpeedActive ? 2 : speed}
               volume={player?.volume ?? 1}
               muted={player?.muted ?? false}
               viewType={decoderViewType}
@@ -4148,7 +4135,7 @@ const displayedPosition = seekPreviewPosition ?? position;
       ) : null}
 
       {/* Long press 2× speed badge */}
-      {longPressActive ? (
+      {holdSpeedActive ? (
         <View pointerEvents="none" style={styles.speedBadge}>
           <Text style={styles.speedBadgeText}>2×</Text>
         </View>
