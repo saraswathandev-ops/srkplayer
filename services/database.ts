@@ -358,6 +358,9 @@ export function initDB() {
 
       // Add indexes after column migrations so existing installations can upgrade safely.
       await db.execAsync(`
+        -- Reverse scan satisfies both dateAdded DESC and its rowid tie-breaker.
+        CREATE INDEX IF NOT EXISTS idx_videos_active_media_date
+          ON Videos(mediaType, dateAdded) WHERE isDeleted = 0;
         CREATE INDEX IF NOT EXISTS idx_videos_active_source_uri
           ON Videos(sourceUri) WHERE isDeleted = 0;
         CREATE INDEX IF NOT EXISTS idx_videos_active_folder_date
