@@ -4044,6 +4044,9 @@ const displayedPosition = seekPreviewPosition ?? position;
         sleepTimerRemaining={sleepTimerRemaining}
         onSetSleepTimer={handleSetSleepTimer}
         seekPreviewPosition={seekPreviewPosition}
+        seekPreviewSource={isAudioMode ? undefined : validatedPlaybackUri}
+        seekPreviewOffset={clipStartOffset}
+        chapters={chapters}
         forcedAspectRatio={forcedAspectRatio}
         onSetAspectRatio={!isAudioMode ? handleSetForcedAspectRatio : undefined}
       />
