@@ -131,6 +131,7 @@ export type PlayerSettings = {
   defaultSubtitles: boolean;
   subtitleFontSize: FontSizeOption;
   autoPlay: boolean;
+  videoAutoAdvance?: boolean;
   backgroundPlay: boolean;
   videoEngine: "media3" | "libvlc";
   rememberPosition: boolean;
