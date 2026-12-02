@@ -10,6 +10,8 @@ import {
   StyleSheet,
   Text,
   View,
+  ActivityIndicator,
+  useWindowDimensions,
 } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 
@@ -105,6 +107,8 @@ function buildAudioGroups(
 export default function AudioScreen() {
   const navigation = useNavigation<any>();
   const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const columns = width >= 1000 ? 4 : width >= 650 ? 3 : 2;
   const { topPad, bottomPad } = useScreenSpacing();
   const {
     videos,
@@ -121,6 +125,16 @@ export default function AudioScreen() {
   const swipeNavigation = useTabSwipeNavigation("audio");
 
   const [query, setQuery] = useState("");
+  const [settledQuery, setSettledQuery] = useState("");
+  const [groupGrid, setGroupGrid] = useState(true);
+  const [loadingGroups, setLoadingGroups] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const requestVersion = useRef(0);
+  const requestBusy = useRef(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledQuery(query.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
   const [selectedAudioIds, setSelectedAudioIds] = useState<string[]>([]);
   const [activeView, setActiveView] = useState<AudioView>("songs");
   const [playlistModalVisible, setPlaylistModalVisible] = useState(false);
@@ -139,58 +153,75 @@ export default function AudioScreen() {
   // Full audio for grouping
   const [fullAudio, setFullAudio] = useState<VideoItem[]>([]);
 
-  const loadInitialTracks = useCallback(async () => {
-    setIsLoadingMore(true);
-    let results: VideoItem[] = [];
-    
-    if (activeView === "songs") {
-      results = await fetchVideosPage({ limit: PAGE_SIZE, offset: 0, mediaType: "audio", query, sortMode: "name" });
-    } else if (activeView === "favorites") {
-      results = await fetchFavorites(PAGE_SIZE, 0);
-    } else if (activeView === "recent") {
-      results = await fetchRecentVideos(PAGE_SIZE, 0);
-    } else if (activeView === "mostPlayed") {
-      results = await fetchMostPlayed(PAGE_SIZE, 0);
-    }
+  const readTrackPage = useCallback((start: number) => {
+    if (activeView === "favorites") return fetchFavorites(PAGE_SIZE, start);
+    if (activeView === "recent") return fetchRecentVideos(PAGE_SIZE, start);
+    if (activeView === "mostPlayed") return fetchMostPlayed(PAGE_SIZE, start);
+    return fetchVideosPage({ limit: PAGE_SIZE, offset: start, mediaType: "audio", query: settledQuery, sortMode: "name" });
+  }, [activeView, fetchVideosPage, fetchFavorites, fetchRecentVideos, fetchMostPlayed, settledQuery]);
 
-    const audioResults = results.filter(v => v.mediaType === "audio");
-    
-    setPagedTracks(audioResults);
-    setOffset(results.length);
-    setHasMore(results.length === PAGE_SIZE);
-    setIsLoadingMore(false);
-  }, [activeView, fetchVideosPage, fetchFavorites, fetchRecentVideos, fetchMostPlayed, query]);
+  const loadInitialTracks = useCallback(async () => {
+    const version = ++requestVersion.current;
+    requestBusy.current = true;
+    setIsLoadingMore(true);
+    setLoadError("");
+    try {
+      const results = await readTrackPage(0);
+      if (version !== requestVersion.current) return;
+      setPagedTracks(results.filter(v => v.mediaType === "audio"));
+      setOffset(results.length);
+      setHasMore(results.length === PAGE_SIZE);
+    } catch {
+      if (version === requestVersion.current) setLoadError("Could not load songs. Pull to refresh.");
+    } finally {
+      if (version === requestVersion.current) {
+        requestBusy.current = false;
+        setIsLoadingMore(false);
+      }
+    }
+  }, [readTrackPage]);
 
   useEffect(() => {
     if (!GROUP_VIEWS.has(activeView)) {
-      loadInitialTracks();
+      setLoadingGroups(false);
+      void loadInitialTracks();
     } else {
-      void fetchVideosPage({ limit: 5000, offset: 0, mediaType: "audio" }).then(setFullAudio);
+      const version = ++requestVersion.current;
+      setLoadingGroups(true);
+      setIsLoadingMore(false);
+      setLoadError("");
+      // Preserve the existing bounded group snapshot, without blocking the UI.
+      void fetchVideosPage({ limit: 5000, offset: 0, mediaType: "audio" })
+        .then(items => { if (version === requestVersion.current) setFullAudio(items); })
+        .catch(() => { if (version === requestVersion.current) setLoadError("Could not load music groups."); })
+        .finally(() => { if (version === requestVersion.current) setLoadingGroups(false); });
     }
-  }, [loadInitialTracks, activeView]);
+    return () => { requestVersion.current++; requestBusy.current = false; };
+  }, [loadInitialTracks, activeView, fetchVideosPage, videoCount]);
 
   const loadMoreTracks = useCallback(async () => {
-    if (!hasMore || isLoadingMore || GROUP_VIEWS.has(activeView)) return;
+    if (!hasMore || isLoadingMore || requestBusy.current || GROUP_VIEWS.has(activeView)) return;
+    const version = requestVersion.current;
+    requestBusy.current = true;
     setIsLoadingMore(true);
-    
-    let results: VideoItem[] = [];
-    if (activeView === "songs") {
-      results = await fetchVideosPage({ limit: PAGE_SIZE, offset, mediaType: "audio", query, sortMode: "name" });
-    } else if (activeView === "favorites") {
-      results = await fetchFavorites(PAGE_SIZE, offset);
-    } else if (activeView === "recent") {
-      results = await fetchRecentVideos(PAGE_SIZE, offset);
-    } else if (activeView === "mostPlayed") {
-      results = await fetchMostPlayed(PAGE_SIZE, offset);
+    try {
+      const results = await readTrackPage(offset);
+      if (version !== requestVersion.current) return;
+      setPagedTracks(prev => {
+        const ids = new Set(prev.map(v => v.id));
+        return [...prev, ...results.filter(v => v.mediaType === "audio" && !ids.has(v.id))];
+      });
+      setOffset(offset + results.length);
+      setHasMore(results.length === PAGE_SIZE);
+    } catch {
+      if (version === requestVersion.current) setLoadError("Could not load more songs. Pull to refresh.");
+    } finally {
+      if (version === requestVersion.current) {
+        requestBusy.current = false;
+        setIsLoadingMore(false);
+      }
     }
-
-    const audioResults = results.filter(v => v.mediaType === "audio");
-
-    setPagedTracks(prev => [...prev, ...audioResults]);
-    setOffset(prev => prev + results.length);
-    setHasMore(results.length === PAGE_SIZE);
-    setIsLoadingMore(false);
-  }, [hasMore, isLoadingMore, activeView, fetchVideosPage, offset, query, fetchFavorites, fetchRecentVideos, fetchMostPlayed]);
+  }, [hasMore, isLoadingMore, activeView, offset, readTrackPage]);
 
   const folders = useMemo(
     () =>
@@ -216,8 +247,16 @@ export default function AudioScreen() {
     [fullAudio]
   );
 
-  const visibleTracks = pagedTracks;
-  const visibleGroups = activeView === "folders" ? folders : activeView === "artists" ? artists : albums;
+  const visibleTracks = useMemo(() => {
+    const q = settledQuery.toLowerCase();
+    if (!q || activeView === "songs") return pagedTracks;
+    return pagedTracks.filter(track => [track.title, track.artist, track.album, track.folder].some(value => value?.toLowerCase().includes(q)));
+  }, [pagedTracks, settledQuery, activeView]);
+  const visibleGroups = useMemo(() => {
+    const groups = activeView === "folders" ? folders : activeView === "artists" ? artists : albums;
+    const q = settledQuery.toLowerCase();
+    return q ? groups.filter(group => group.name.toLowerCase().includes(q)) : groups;
+  }, [activeView, folders, artists, albums, settledQuery]);
   const latestArtwork = pagedTracks.find((item) => item.thumbnail)?.thumbnail;
   const selectionMode = !GROUP_VIEWS.has(activeView) && selectedAudioIds.length > 0;
   const selectedAudioIdSet = useMemo(() => new Set(selectedAudioIds), [selectedAudioIds]);
@@ -236,7 +275,7 @@ export default function AudioScreen() {
   useEffect(() => {
     setSelectedAudioIds([]);
     flashListRef.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [activeView]);
+  }, [activeView, settledQuery]);
 
   const playQueue = (tracks: VideoItem[], startIndex = 0) => {
     if (tracks.length === 0) return;
@@ -313,7 +352,7 @@ export default function AudioScreen() {
 
   const countLabel = GROUP_VIEWS.has(activeView)
     ? `${visibleGroups.length} ${visibleGroups.length === 1 ? "group" : "groups"}`
-    : `${visibleTracks.length} ${visibleTracks.length === 1 ? "song" : "songs"}`;
+    : `${visibleTracks.length}${hasMore ? "+" : ""} loaded`;
 
   return (
     <Animated.View
@@ -323,7 +362,7 @@ export default function AudioScreen() {
       <Animated.View style={[styles.container, swipeNavigation.animatedStyle]}>
         <ScreenBackdrop artwork={latestArtwork} />
         <ScreenHeader
-          title={selectionMode ? `${selectedAudioIds.length} selected` : "Audio"}
+          title={selectionMode ? `${selectedAudioIds.length} selected` : "Music"}
           topPad={topPad}
           right={
             selectionMode ? (
@@ -351,6 +390,8 @@ export default function AudioScreen() {
             {(Object.keys(VIEW_LABELS) as AudioView[]).map((view) => (
               <Pressable
                 key={view}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: activeView === view }}
                 onPress={() => setActiveView(view)}
                 style={[
                   styles.browserChip,
@@ -408,20 +449,37 @@ export default function AudioScreen() {
               </Pressable>
             )}
 
+            {GROUP_VIEWS.has(activeView) ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={groupGrid ? "Switch to list" : "Switch to grid"}
+                onPress={() => setGroupGrid(value => !value)} style={[styles.layoutButton, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <Feather name={groupGrid ? "list" : "grid"} color={colors.primary} size={19} />
+              </Pressable>
+            ) : !selectionMode && visibleTracks.length > 0 ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Play loaded songs" onPress={() => playQueue(visibleTracks)}
+                style={[styles.playButton, { backgroundColor: colors.primary }]}>
+                <Feather name="play" size={17} color="#fff" />
+                <Text style={styles.playLabel}>Play all</Text>
+              </Pressable>
+            ) : null}
             <Text style={[styles.countLabel, { color: colors.textSecondary }]}>
               {selectionMode ? `${selectedAudioIds.length} picked` : countLabel}
             </Text>
           </View>
+          {loadError ? <Text accessibilityRole="alert" style={{ color: colors.error, fontSize: 12 }}>{loadError}</Text> : null}
         </View>
 
-        {GROUP_VIEWS.has(activeView) ? (
+        {loadingGroups || (isLoadingMore && pagedTracks.length === 0 && !GROUP_VIEWS.has(activeView)) ? (
+          <View style={styles.loading}><ActivityIndicator color={colors.primary} /></View>
+        ) : GROUP_VIEWS.has(activeView) ? (
           visibleGroups.length === 0 ? (
             renderEmpty()
           ) : (
             <View style={styles.listHost}>
               <FlashList
+                key={groupGrid ? `music-grid-${columns}` : "music-list"}
                 data={visibleGroups}
-                estimatedItemSize={115}
+                numColumns={groupGrid ? columns : 1}
+                estimatedItemSize={groupGrid ? 185 : 115}
               keyExtractor={(item) => item.id}
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ ...styles.list, paddingBottom: bottomPad + 24 }}
@@ -433,12 +491,12 @@ export default function AudioScreen() {
                 />
               }
               renderItem={({ item }) => (
-                <FolderCard folder={item} onPress={() => playQueue(item.tracks.sort(compareByTitle), 0)} />
+                <FolderCard folder={item} grid={groupGrid} onPress={() => playQueue([...item.tracks].sort(compareByTitle), 0)} />
               )}
             />
             </View>
           )
-        ) : visibleTracks.length === 0 ? (
+        ) : visibleTracks.length === 0 && !hasMore ? (
           renderEmpty()
         ) : (
           <View style={styles.listHost}>
@@ -450,6 +508,7 @@ export default function AudioScreen() {
               data={visibleTracks}
               onEndReached={loadMoreTracks}
               onEndReachedThreshold={0.5}
+              ListFooterComponent={isLoadingMore ? <ActivityIndicator color={colors.primary} /> : hasMore ? <Pressable accessibilityRole="button" onPress={() => void loadMoreTracks()} style={styles.loading}><Text style={{ color: colors.primary }}>Load more songs</Text></Pressable> : null}
               extraData={selectedAudioIds}
               keyExtractor={(item) => item.id}
               showsVerticalScrollIndicator={false}
@@ -539,17 +598,23 @@ const styles = StyleSheet.create({
     paddingRight: 16,
   },
   browserChip: {
-    paddingHorizontal: 15,
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 16,
     paddingVertical: 9,
     borderRadius: 999,
     borderWidth: 1,
   },
   browserChipText: {
-    fontSize: 11,
+    fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
+  layoutButton: { width: 44, height: 44, borderRadius: 14, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  playButton: { minHeight: 44, paddingHorizontal: 14, borderRadius: 22, flexDirection: "row", alignItems: "center", gap: 6 },
+  playLabel: { color: "#fff", fontFamily: "Inter_600SemiBold", fontSize: 13 },
+  loading: { padding: 20, alignItems: "center", justifyContent: "center" },
   countLabel: {
-    fontSize: 10,
+    fontSize: 12,
     fontFamily: "Inter_400Regular",
   },
   headerBtn: {
@@ -568,6 +633,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   selectAllChip: {
+    minHeight: 44,
+    justifyContent: "center",
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 20,
