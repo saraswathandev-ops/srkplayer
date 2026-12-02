@@ -20,9 +20,10 @@ type Props = {
   actions: PlayerControlAction[];
   onClose: () => void;
   sidePanel?: boolean;
+  children?: React.ReactNode;
 };
 
-function PlayerControlSheetBase({ visible, title, actions, onClose, sidePanel = false }: Props) {
+function PlayerControlSheetBase({ visible, title, actions, onClose, sidePanel = false, children }: Props) {
   const insets = useSafeAreaInsets();
   const sections = new Map<string | undefined, PlayerControlAction[]>();
   for (const action of actions) {
@@ -46,7 +47,7 @@ function PlayerControlSheetBase({ visible, title, actions, onClose, sidePanel = 
               <Text style={styles.closeText}>×</Text>
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={styles.content}>
+          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
             {Array.from(sections, ([label, items]) => (
               <View key={label ?? "actions"} style={styles.section}>
                 {label ? <Text style={styles.sectionTitle} accessibilityRole="header">{label}</Text> : null}
@@ -63,6 +64,7 @@ function PlayerControlSheetBase({ visible, title, actions, onClose, sidePanel = 
                 ))}
               </View>
             ))}
+            {children}
           </ScrollView>
         </View>
       </View>

@@ -89,6 +89,7 @@ import {
 } from "@/services/playbackProgressService";
 import { getPrivateFolderNames } from "@/services/folderService";
 import { moveUpcomingVideo, nextQueuedVideo, orderVideoQueue } from "@/features/playback/videoQueue";
+import { getMedia3SubtitleSelector, getPlaybackCapabilities, parsePlaybackSpeed } from "@/features/playback/playbackSettings";
 import { getVideosByFolder, saveVideoDimensions } from "@/services/videoService";
 import { cancelVideoToAudioConversion, convertVideoToAudio, type AudioConversionFormat } from "@/services/videoAudioConversion";
 
@@ -119,6 +120,7 @@ const VIDEO_RELOAD_LOOP_THRESHOLD = 3;
 type GestureMode = "volume" | "brightness" | "seek" | "zoom";
 type VideoNaturalSize = { width: number; height: number };
 type DecoderMode = "hwPlus" | "hw" | "sw";
+type PlaybackSheet = "decoder" | "audio" | "subtitles" | "chapters" | "speed" | "sleep";
 type PlayerAudioTrack = {
   index: number;
   title?: string;
@@ -563,16 +565,17 @@ export default function PlayerScreen() {
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
   const [forcedAspectRatio, setForcedAspectRatio] = useState<string | null>(null);
   const [videoNaturalSize, setVideoNaturalSize] = useState<VideoNaturalSize | null>(null);
-  const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
+  const [subtitleMetadata, setSubtitleMetadata] = useState<{ session: string; tracks: SubtitleTrack[] }>();
   const [chapterMetadata, setChapterMetadata] = useState<{ session: string; chapters: VideoChapter[] } | null>(null);
-  const [subtitleSelection, setSubtitleSelection] = useState<{ uri: string; track?: number }>();
+  const [subtitleSelection, setSubtitleSelection] = useState<{ session: string; track?: number }>();
   const [externalSubtitle, setExternalSubtitle] = useState<{ uri: string; file: string; name: string }>();
   const [subtitleDelay, setSubtitleDelay] = useState<{ key: string; milliseconds: number } | null>(null);
   const [subtitleDelayRejected, setSubtitleDelayRejected] = useState(false);
   const [audioDelay, setAudioDelay] = useState<{ key: string; milliseconds: number } | null>(null);
   const [audioDelayRejected, setAudioDelayRejected] = useState(false);
-  const [subtitleSheetVisible, setSubtitleSheetVisible] = useState(false);
-  const [trackSheet, setTrackSheet] = useState<{ kind: "decoder" | "audio" | "chapters"; session: string } | null>(null);
+  const [trackSheet, setTrackSheet] = useState<{ kind: PlaybackSheet; session: string } | null>(null);
+  const [speedInput, setSpeedInput] = useState("");
+  const customSpeed = parsePlaybackSpeed(speedInput);
   const [decoderMode, setDecoderMode] = useState<DecoderMode>("hwPlus");
   const [volumeBoost, setVolumeBoost] = useState(1);
   const [audioTracks, setAudioTracks] = useState<PlayerAudioTrack[]>([]);
@@ -888,7 +891,7 @@ export default function PlayerScreen() {
       ?? audioTracks.find((track) => track.selected) ?? audioTracks[0] ?? null;
   const safeSelectedAudioTrackIndex = selectedAudioTrack?.index ?? null;
   const audioTrackLabel = audioTracks.length > 1 ? getAudioTrackLabel(selectedAudioTrack) : "Audio";
-  const { useLibVlc, effectiveSoftwareDecoding, recover, forceMedia3 } = usePlaybackRecovery(
+  const { useLibVlc, effectiveSoftwareDecoding, recover, forceMedia3, resetRecovery } = usePlaybackRecovery(
     videoId, validatedPlaybackUri, isVlcVideoAvailable && settings.videoEngine === "libvlc", decoderMode === "sw"
   );
   const trackSheetSession = JSON.stringify([videoId, validatedPlaybackUri, useLibVlc, effectiveSoftwareDecoding]);
@@ -912,12 +915,29 @@ export default function PlayerScreen() {
   const currentChapter = chapters.reduce<VideoChapter | undefined>((selected, chapter) => chapter.startMs / 1000 <= position && (!selected || chapter.startMs > selected.startMs) ? chapter : selected, undefined);
   // Recovery can force software decoding even when hardware is still the user's preference.
   const softwareFallbackActive = useLibVlc && effectiveSoftwareDecoding && decoderMode !== "sw";
-  const actualDecoderLabel = useLibVlc
-    ? getDecoderModeLabel(effectiveSoftwareDecoding ? "sw" : "hwPlus")
-    : "Media3";
-  const subtitleTrack = subtitleSelection?.uri === validatedPlaybackUri
+  const actualDecoderLabel = useLibVlc ? (effectiveSoftwareDecoding ? "LibVLC · Software" : "LibVLC · Hardware requested") : "Media3 · Auto";
+  const capabilities = getPlaybackCapabilities({
+    hasSource: !!validatedPlaybackUri, useLibVlc, android: Platform.OS === "android",
+    hasChapters: chapters.length > 0, hasAbRepeat: abSupported,
+  });
+  const subtitleTracks = subtitleMetadata?.session === trackSheetSession ? subtitleMetadata.tracks : [];
+  const subtitleTrack = subtitleSelection?.session === trackSheetSession
     ? subtitleSelection?.track
     : settings.defaultSubtitles ? undefined : -1;
+  const media3Subtitles = !useLibVlc && !capabilities.subtitles;
+  const subtitleSelector = media3Subtitles && subtitleTrack !== undefined && subtitleTrack >= 0
+    ? getMedia3SubtitleSelector(subtitleTracks, subtitleTrack)
+    : null;
+  const selectedTextTrack = useMemo(() => {
+    if (!media3Subtitles) return undefined;
+    if (subtitleTrack === -1) return { type: SelectedTrackType.DISABLED };
+    if (!subtitleSelector) return { type: SelectedTrackType.SYSTEM };
+    return {
+      type: subtitleSelector.type === "title" ? SelectedTrackType.TITLE : SelectedTrackType.LANGUAGE,
+      value: subtitleSelector.value,
+    };
+  }, [media3Subtitles, subtitleSelector?.type, subtitleSelector?.value, subtitleTrack]);
+
   const subtitleDelayKey = JSON.stringify([videoId, validatedPlaybackUri]);
   const subtitleDelayMs = subtitleDelay?.key === subtitleDelayKey ? subtitleDelay.milliseconds : 0;
   const adjustSubtitleDelay = (milliseconds: number) => {
@@ -933,19 +953,20 @@ export default function PlayerScreen() {
     setAudioDelayRejected(false);
     setAudioDelay({ key: subtitleDelayKey, milliseconds: next });
   };
-  const chooseSubtitle = (track: number) => {
-    if (!isCurrentPlaybackSession() || isLocked) return;
-    if (validatedPlaybackUri) setSubtitleSelection({ uri: validatedPlaybackUri, track });
-    setSubtitleSheetVisible(false);
+  const chooseSubtitle = (track?: number) => {
+    if (!isCurrentPlaybackSession() || isLocked || capabilities.subtitles) return;
+    if (media3Subtitles && track !== undefined && track >= 0 && !getMedia3SubtitleSelector(subtitleTracks, track)) return;
+    setSubtitleSelection({ session: trackSheetSession, track });
+    setTrackSheet(null);
   };
   const importSubtitle = async () => {
-    setSubtitleSheetVisible(false);
-    if (!validatedPlaybackUri || isLocked || !isCurrentPlaybackSession()) return;
+    setTrackSheet(null);
+    if (!useLibVlc || !validatedPlaybackUri || isLocked || !isCurrentPlaybackSession()) return;
     try {
       const file = await DocumentPicker.pickSingle({ copyTo: "cachesDirectory" });
       if (!isCurrentPlaybackSession()) return;
       if (!file.fileCopyUri) throw new Error("Subtitle could not be copied");
-      setSubtitleSelection({ uri: validatedPlaybackUri });
+      setSubtitleSelection({ session: trackSheetSession });
       setExternalSubtitle({ uri: validatedPlaybackUri, file: file.fileCopyUri, name: file.name || "External subtitle" });
     } catch (error) {
       if (isCurrentPlaybackSession() && !DocumentPicker.isCancel(error)) {
@@ -1039,9 +1060,8 @@ export default function PlayerScreen() {
 
   useEffect(() => {
     setVideoNaturalSize(null);
-    setSubtitleTracks([]);
+    setSubtitleMetadata(undefined);
     setChapterMetadata(null);
-    setSubtitleSheetVisible(false);
     setSubtitleDelay(null);
     setSubtitleDelayRejected(false);
     setAudioDelay(null);
@@ -1716,12 +1736,11 @@ export default function PlayerScreen() {
     setPropertiesPanelVisible(false);
     setTrimPanelVisible(false);
     setTrackSheet(null);
-    setSubtitleSheetVisible(false);
   }, []);
   const { controlsVisible, setControlsVisible, hideAllControls, scheduleHideControls } = usePlaybackControls({
     isPlaying,
     holdVisible: !isPlaying || isLocked || screenReaderEnabled || timelineScrubbing || Boolean(resumePrompt) || utilityRailExpanded ||
-      quickActionsExpanded || propertiesPanelVisible || trimPanelVisible || Boolean(activeTrackSheet) || subtitleSheetVisible,
+      quickActionsExpanded || propertiesPanelVisible || trimPanelVisible || Boolean(activeTrackSheet),
     timeout: CONTROL_TIMEOUT,
     onHide: closeControlPanels,
   });
@@ -1903,15 +1922,14 @@ export default function PlayerScreen() {
     },
   });
 
-  const handleSpeedChange = useCallback(() => {
-    if (!player) return;
-    const currentIndex = SPEEDS.indexOf(speed);
-    const nextSpeed = SPEEDS[(currentIndex + 1) % SPEEDS.length];
+  const handleSpeedChange = useCallback((nextSpeed: number) => {
+    if (!player || isLocked || !isCurrentPlaybackSession()) return;
+    setTrackSheet(null);
     setSpeed(nextSpeed);
     player.playbackRate = nextSpeed;
     void updateSettings({ speed: nextSpeed });
     showHud("seek", `${nextSpeed}x playback`, nextSpeed / 2);
-  }, [player, showHud, speed, updateSettings]);
+  }, [isCurrentPlaybackSession, isLocked, player, showHud, updateSettings]);
 
   const handleSetVolume = useCallback(
     (nextVolume: number) => {
@@ -2281,11 +2299,12 @@ export default function PlayerScreen() {
     );
   }, [isMuted, player, showHud, updateSettings, volume, volumeBoost]);
 
-  const openTrackSheet = useCallback((kind: "decoder" | "audio" | "chapters") => {
+  const openTrackSheet = useCallback((kind: PlaybackSheet) => {
     if (isLocked || !validatedPlaybackUri || !isCurrentPlaybackSession()) return;
+    if (kind === "speed") setSpeedInput(String(speed));
     setQuickActionsExpanded(false);
     setTrackSheet({ kind, session: trackSheetSession });
-  }, [isCurrentPlaybackSession, isLocked, trackSheetSession, validatedPlaybackUri]);
+  }, [isCurrentPlaybackSession, isLocked, speed, trackSheetSession, validatedPlaybackUri]);
 
   const chooseDecoder = (nextMode: DecoderMode) => {
     if (!isCurrentPlaybackSession() || isLocked || !useLibVlc) return;
@@ -2296,6 +2315,18 @@ export default function PlayerScreen() {
     pendingSeekAbsoluteRef.current = Number.isFinite(currentTime) ? Math.max(0, currentTime) : 0;
     setDecoderMode(nextMode);
     showHud("seek", `${getDecoderModeLabel(nextMode)} decoder`, nextMode === "sw" ? 0.65 : 1);
+  };
+
+  const choosePlaybackEngine = (engine: "media3" | "libvlc") => {
+    if (!isCurrentPlaybackSession() || isLocked || (engine === "libvlc" && !isVlcVideoAvailable)) return;
+    setTrackSheet(null);
+    if (engine === (useLibVlc ? "libvlc" : "media3")) return;
+    const currentTime = playerRef.current?.currentTime ?? 0;
+    pendingSeekAbsoluteRef.current = Number.isFinite(currentTime) ? Math.max(0, currentTime) : 0;
+    setAudioTracks([]);
+    setSelectedAudioTrackIndex(null);
+    resetRecovery();
+    void updateSettings({ videoEngine: engine });
   };
 
   const handleCycleVolumeBoost = useCallback(() => {
@@ -3191,7 +3222,13 @@ const displayedPosition = seekPreviewPosition ?? position;
               onSubtitleDelayError={() => { if (isCurrentPlaybackSession()) setSubtitleDelayRejected(true); }}
               subtitleFile={externalSubtitle?.uri === validatedPlaybackUri ? externalSubtitle?.file : undefined}
               onSubtitleError={() => { if (isCurrentPlaybackSession()) Alert.alert("Could not load subtitles", "Try an SRT or another supported subtitle file."); }}
-              onSubtitleTracks={(tracks) => { if (isCurrentPlaybackSession()) setSubtitleTracks(tracks); }}
+              onSubtitleTracks={(tracks) => {
+                if (isCurrentPlaybackSession()) setSubtitleMetadata({ session: trackSheetSession, tracks });
+              }}
+              selectedTextTrack={selectedTextTrack}
+              onTextTracks={({ textTracks }) => {
+                if (!useLibVlc && isCurrentPlaybackSession()) setSubtitleMetadata({ session: trackSheetSession, tracks: textTracks });
+              }}
               onChapters={(items) => {
                 if (!isCurrentPlaybackSession()) return;
                 const valid = items.filter(item => Number.isFinite(item.startMs) && item.startMs >= 0).sort((a, b) => a.startMs - b.startMs);
@@ -3362,6 +3399,9 @@ const displayedPosition = seekPreviewPosition ?? position;
                         console.warn("Pending seek retry failed:", error);
                       }
                     });
+                  }
+                  if (!useLibVlc) {
+                    setSubtitleMetadata({ session: trackSheetSession, tracks: data.textTracks ?? [] });
                   }
                   const nextAudioTracks = data.audioTracks ?? [];
                   setAudioTracks(nextAudioTracks);
@@ -3982,25 +4022,36 @@ const displayedPosition = seekPreviewPosition ?? position;
         onCancel={handleCancelAudioConversion}
       />
 
-      {useLibVlc && subtitleSheetVisible && !isLocked && validatedPlaybackUri ? (
+      {activeTrackSheet === "subtitles" && !capabilities.subtitles ? (
         <PlayerControlSheet
           visible
           title="Subtitles"
-          onClose={() => setSubtitleSheetVisible(false)}
+          onClose={() => setTrackSheet(null)}
           actions={[
-            { key: "open", section: "External subtitles", title: "Open subtitle file", value: externalSubtitle?.uri === validatedPlaybackUri ? externalSubtitle.name : "Choose a file from your device", onPress: () => void importSubtitle() },
-            { key: "off", section: "Subtitle tracks", title: "Off", active: subtitleTrack === -1 || (subtitleTrack == null && !subtitleTracks.some((track) => track.selected)), onPress: () => chooseSubtitle(-1) },
-            ...subtitleTracks.map((track, index) => ({
-              key: String(track.index),
-              section: "Subtitle tracks",
-              title: track.title || `Subtitle ${index + 1}`,
-              active: subtitleTrack === undefined ? track.selected : subtitleTrack === track.index,
-              onPress: () => chooseSubtitle(track.index),
-            })),
-            { key: "delay", section: "Synchronization", title: "Requested offset", value: `${subtitleDelayMs > 0 ? "+" : ""}${(subtitleDelayMs / 1000).toFixed(2)} s${subtitleDelayRejected ? " · Not accepted by decoder" : ""}`, disabled: true, onPress: () => undefined },
-            { key: "earlier", section: "Synchronization", title: "Show earlier · −0.25 s", disabled: subtitleDelayMs <= -10000, onPress: () => adjustSubtitleDelay(subtitleDelayMs - 250) },
-            { key: "later", section: "Synchronization", title: "Show later · +0.25 s", disabled: subtitleDelayMs >= 10000, onPress: () => adjustSubtitleDelay(subtitleDelayMs + 250) },
-            { key: "reset-delay", section: "Synchronization", title: "Reset offset", onPress: () => adjustSubtitleDelay(0) },
+            ...(!useLibVlc ? [{ key: "auto", section: "Subtitle tracks", title: "System default", active: subtitleTrack === undefined, onPress: () => chooseSubtitle() }] : []),
+            { key: "off", section: "Subtitle tracks", title: "Off", active: subtitleTrack === -1, onPress: () => chooseSubtitle(-1) },
+            ...(subtitleTracks.length ? [] : [{ key: "empty", section: "Subtitle tracks", title: "No embedded tracks reported", disabled: true, onPress: () => undefined }]),
+            ...subtitleTracks.map((track, index) => {
+              const available = useLibVlc || getMedia3SubtitleSelector(subtitleTracks, track.index) !== null;
+              return {
+                key: String(track.index),
+                section: "Subtitle tracks",
+                title: track.title || `Subtitle ${index + 1}`,
+                active: subtitleTrack === track.index,
+                disabled: !available,
+                value: !available ? "No unique label or language reported" : track.language,
+                onPress: () => chooseSubtitle(track.index),
+              };
+            }),
+            { key: "open", section: "External subtitles", title: "Open subtitle file", value: useLibVlc
+              ? externalSubtitle?.uri === validatedPlaybackUri ? externalSubtitle.name : "Choose a file from your device"
+              : "Available with LibVLC", disabled: !useLibVlc, onPress: () => void importSubtitle() },
+            ...(useLibVlc ? [
+              { key: "delay", section: "Synchronization", title: "Requested offset", value: `${subtitleDelayMs > 0 ? "+" : ""}${(subtitleDelayMs / 1000).toFixed(2)} s${subtitleDelayRejected ? " · Not accepted by decoder" : ""}`, disabled: true, onPress: () => undefined },
+              { key: "earlier", section: "Synchronization", title: "Show earlier · −0.25 s", disabled: subtitleDelayMs <= -10000, onPress: () => adjustSubtitleDelay(subtitleDelayMs - 250) },
+              { key: "later", section: "Synchronization", title: "Show later · +0.25 s", disabled: subtitleDelayMs >= 10000, onPress: () => adjustSubtitleDelay(subtitleDelayMs + 250) },
+              { key: "reset-delay", section: "Synchronization", title: "Reset offset", onPress: () => adjustSubtitleDelay(0) },
+            ] : [{ key: "delay", section: "Synchronization", title: "Subtitle offset", value: capabilities.synchronization ?? undefined, disabled: true, onPress: () => undefined }]),
           ]}
         />
       ) : null}
@@ -4010,12 +4061,13 @@ const displayedPosition = seekPreviewPosition ?? position;
           visible
           title="Video decoder"
           onClose={() => setTrackSheet(null)}
-          actions={useLibVlc ? [
-            { key: "hwPlus", title: "HW+ · Hardware acceleration", value: softwareFallbackActive ? "Unavailable after recovery; reopen media to retry" : "LibVLC hardware decoding", active: !effectiveSoftwareDecoding, disabled: softwareFallbackActive, onPress: () => chooseDecoder("hwPlus") },
-            { key: "sw", title: "SW · Software decoding", value: softwareFallbackActive ? "Automatic recovery is active" : "CPU decoding", active: effectiveSoftwareDecoding, onPress: () => chooseDecoder("sw") },
-          ] : [
-            { key: "media3", title: "Media3", value: "Automatic decoder selection", active: true, onPress: () => setTrackSheet(null) },
-            { key: "sw", title: "Force software decoding", value: "Not supported by this Media3 build", disabled: true, onPress: () => undefined },
+          actions={[
+            { key: "media3", section: "Playback engine", title: "Media3", value: "Automatic decoder selection", active: !useLibVlc, onPress: () => choosePlaybackEngine("media3") },
+            { key: "libvlc", section: "Playback engine", title: "LibVLC", value: isVlcVideoAvailable ? undefined : "Unavailable in this build", active: useLibVlc, disabled: !isVlcVideoAvailable, onPress: () => choosePlaybackEngine("libvlc") },
+            ...(useLibVlc ? [
+              { key: "hwPlus", section: "Decoding", title: "Hardware acceleration", value: softwareFallbackActive ? "Unavailable after recovery; reopen media to retry" : "LibVLC will attempt hardware acceleration", active: !effectiveSoftwareDecoding, disabled: softwareFallbackActive, onPress: () => chooseDecoder("hwPlus") },
+              { key: "sw", section: "Decoding", title: "Software decoding", value: softwareFallbackActive ? "Automatic recovery is active" : "CPU decoding", active: effectiveSoftwareDecoding, onPress: () => chooseDecoder("sw") },
+            ] : [{ key: "sw", section: "Decoding", title: "Force software decoding", value: "Available with LibVLC", disabled: true, onPress: () => undefined }]),
           ]}
         />
       ) : null}
@@ -4038,7 +4090,7 @@ const displayedPosition = seekPreviewPosition ?? position;
               { key: "audio-earlier", section: "Audio synchronization", title: "Play earlier · −0.10 s", disabled: audioDelayMs <= -10000, onPress: () => adjustAudioDelay(audioDelayMs - 100) },
               { key: "audio-later", section: "Audio synchronization", title: "Play later · +0.10 s", disabled: audioDelayMs >= 10000, onPress: () => adjustAudioDelay(audioDelayMs + 100) },
               { key: "audio-reset", section: "Audio synchronization", title: "Reset offset", disabled: audioDelayMs === 0, onPress: () => adjustAudioDelay(0) },
-            ] : [{ key: "audio-sync-unavailable", section: "Audio synchronization", title: "Audio offset unavailable", value: "This Media3 adapter does not expose audio delay", disabled: true, onPress: () => undefined }]),
+            ] : [{ key: "audio-sync-unavailable", section: "Audio synchronization", title: "Audio offset unavailable", value: capabilities.synchronization ?? undefined, disabled: true, onPress: () => undefined }]),
           ]}
         />
       ) : null}
@@ -4063,6 +4115,56 @@ const displayedPosition = seekPreviewPosition ?? position;
         />
       ) : null}
 
+      {activeTrackSheet === "speed" ? (
+        <PlayerControlSheet
+          visible
+          title="Playback speed"
+          onClose={() => setTrackSheet(null)}
+          actions={SPEEDS.map(rate => ({
+            key: String(rate), title: `${rate}×`, active: speed === rate,
+            onPress: () => handleSpeedChange(rate),
+          }))}
+        >
+          <TextInput
+            accessibilityLabel="Custom playback speed, 0.5 to 2 times"
+            value={speedInput}
+            onChangeText={setSpeedInput}
+            keyboardType="decimal-pad"
+            placeholder="0.50–2.00"
+            placeholderTextColor="#ADB7C6"
+            style={styles.trimTitleInput}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: customSpeed === null }}
+            disabled={customSpeed === null}
+            onPress={() => {
+              if (customSpeed !== null) handleSpeedChange(customSpeed);
+            }}
+            style={styles.playerStateButton}
+          >
+            <Text style={styles.playerStateButtonText}>Apply custom speed</Text>
+          </Pressable>
+        </PlayerControlSheet>
+      ) : null}
+
+      {activeTrackSheet === "sleep" ? (
+        <PlayerControlSheet
+          visible
+          title="Sleep timer"
+          onClose={() => setTrackSheet(null)}
+          actions={([15, 30, 45, 60, null] as const).map(minutes => ({
+            key: String(minutes), title: minutes === null ? "Off" : `${minutes} minutes`,
+            active: minutes === null && sleepTimerRemaining === null,
+            onPress: () => {
+              if (!isCurrentPlaybackSession()) return;
+              handleSetSleepTimer(minutes);
+              setTrackSheet(null);
+            },
+          }))}
+        />
+      ) : null}
+
       <VideoPlayerControls
         mediaType={mediaType}
         isPlaying={isPlaying}
@@ -4081,7 +4183,7 @@ const displayedPosition = seekPreviewPosition ?? position;
         onPlayPause={handlePlayPause}
         onSeek={handleSeek}
         onScrubbingChange={handleScrubbingChange}
-        onSpeedChange={handleSpeedChange}
+        onSpeedChange={() => openTrackSheet("speed")}
         isMuted={isMuted}
         loopMode={loopMode}
         nightMode={nightMode}
@@ -4111,10 +4213,8 @@ const displayedPosition = seekPreviewPosition ?? position;
         onCycleDecoderMode={!isAudioMode && validatedPlaybackUri ? () => openTrackSheet("decoder") : undefined}
         onCycleVolumeBoost={handleCycleVolumeBoost}
         onCycleAudioTrack={validatedPlaybackUri ? () => openTrackSheet("audio") : undefined}
-        onOpenSubtitles={useLibVlc && validatedPlaybackUri ? () => {
-          setQuickActionsExpanded(false);
-          setSubtitleSheetVisible(true);
-        } : undefined}
+        capabilities={capabilities}
+        onOpenSubtitles={!capabilities.subtitles ? () => openTrackSheet("subtitles") : undefined}
         onTrimAction={!isAudioMode ? handleOpenTrimPanel : undefined}
         onConvertAudioAction={!isAudioMode ? handleOpenAudioConversion : undefined}
         onScreenshot={handleScreenshot}
@@ -4132,7 +4232,7 @@ const displayedPosition = seekPreviewPosition ?? position;
           !(gestureHud?.mode === 'volume' || gestureHud?.mode === 'brightness')
         }
         sleepTimerRemaining={sleepTimerRemaining}
-        onSetSleepTimer={handleSetSleepTimer}
+        onOpenSleepTimer={() => openTrackSheet("sleep")}
         seekPreviewPosition={seekPreviewPosition}
         seekPreviewSource={isAudioMode ? undefined : validatedPlaybackUri}
         seekPreviewOffset={clipStartOffset}

@@ -15,7 +15,7 @@ export type VideoSurfaceRef = PlaybackCommands;
 
 type AudioTracks = Parameters<NonNullable<ReactVideoProps["onAudioTracks"]>>[0]["audioTracks"];
 export type VideoChapter = { index: number; title?: string | null; startMs: number };
-export type SubtitleTrack = { index: number; title?: string; selected?: boolean };
+export type SubtitleTrack = { index: number; title?: string; language?: string; selected?: boolean };
 type Metadata = {
   durationMs: number;
   width: number;
