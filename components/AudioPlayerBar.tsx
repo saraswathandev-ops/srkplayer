@@ -4,6 +4,8 @@ import { useNavigation } from "@react-navigation/native";
 import React, { useEffect, useRef, useMemo, useState } from 'react';
 import {
     AccessibilityInfo,
+    Alert,
+    useWindowDimensions,
     Animated,
     Pressable,
     StyleSheet,
@@ -11,7 +13,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import { useActiveTrack, useProgress } from 'react-native-track-player';
+import { type Track } from 'react-native-track-player';
 
 import { usePlayer } from '@/context/PlayerContext';
 import { useTrackPlayer } from '@/context/TrackPlayerContext';
@@ -26,9 +28,9 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
     const { colors, glass } = useAppTheme();
     const navigation = useNavigation<any>();
     const { settings } = usePlayer();
-    const { isPlaying, playPause, skipToNext, skipToPrev, stopPlayer } = useTrackPlayer();
-    const { position, duration } = useProgress(isPlaying ? 500 : 2000);
-    const activeTrack = useActiveTrack();
+    const { isPlaying, playPause, skipToNext, skipToPrev, stopPlayer, position, duration, activeTrack } = useTrackPlayer();
+    const { width } = useWindowDimensions();
+    const compact = width < 390;
 
     const slideAnim = useRef(new Animated.Value(80)).current;
     const wasVisible = useRef(false);
@@ -48,10 +50,10 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
     const hideDebounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [isMounted, setIsMounted] = useState(false);
     // Keep last non-null track so bar content stays valid during slide-out / debounce window
-    const lastTrackRef = useRef<ReturnType<typeof useActiveTrack>>(undefined);
+    const lastTrackRef = useRef<Track | undefined>(undefined);
     if (activeTrack) lastTrackRef.current = activeTrack;
 
-    const isVideoTrack = (activeTrack as any)?.mediaType === 'video';
+    const isVideoTrack = activeTrack?.mediaType === 'video';
     const isVisible = !!activeTrack && (!isVideoTrack || settings.backgroundPlay);
 
     useEffect(() => {
@@ -107,7 +109,7 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
 
     // Use last-known track during debounce/animation window so content never flashes to empty
     const displayTrack = activeTrack ?? lastTrackRef.current;
-    const displayIsVideoTrack = (displayTrack as any)?.mediaType === 'video';
+    const displayIsVideoTrack = displayTrack?.mediaType === 'video';
 
     const artwork = useMemo(() => getThumbnailUri(displayTrack?.artwork), [displayTrack?.artwork]);
     const title = displayTrack?.title ?? 'Unknown';
@@ -133,13 +135,14 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
                 {
                     backgroundColor: glass.elevated,
                     borderColor: colors.border,
+                    paddingHorizontal: compact ? 8 : 12,
                     bottom: bottomInset,
                     transform: [{ translateY: slideAnim }],
                 },
             ]}
         >
-            {/* Background Artwork Overlay (Subtle) */}
-            {artwork && (
+            {/* Avoid decoding a second artwork image for every track on narrow screens. */}
+            {artwork && !compact && (
                 <View pointerEvents="none" style={styles.bgOverlay}>
                     <FastImage
                         source={{ uri: artwork }}
@@ -151,7 +154,7 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
             )}
 
             <TouchableOpacity
-                style={styles.infoRow}
+                style={[styles.infoRow, { gap: compact ? 6 : 12 }]}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel={`Open player: ${title}`}
@@ -195,8 +198,8 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
                 />
             </View>
 
-            <View style={styles.controls}>
-                <Pressable
+            <View style={[styles.controls, { gap: compact ? 0 : 4 }]}>
+                {!compact ? <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Previous track"
                     disabled={!isVisible}
@@ -208,7 +211,7 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
                     hitSlop={8}
                 >
                     <Feather name="skip-back" size={20} color={colors.text} />
-                </Pressable>
+                </Pressable> : null}
 
                 <Pressable
                     accessibilityRole="button"
@@ -242,7 +245,10 @@ export function AudioPlayerBar({ bottomInset = 0 }: AudioPlayerBarProps) {
                     accessibilityRole="button"
                     accessibilityLabel="Close miniplayer and stop playback"
                     disabled={!isVisible}
-                    onPress={() => void stopPlayer()}
+                    onPress={() => Alert.alert("Stop playback?", "This closes the mini-player and clears the current playback session.", [
+                        { text: "Cancel", style: "cancel" },
+                        { text: "Stop", style: "destructive", onPress: () => void stopPlayer() },
+                    ])}
                     style={({ pressed }) => [
                         styles.closeBtn,
                         { backgroundColor: colors.border, opacity: pressed ? 0.6 : 1 },
@@ -316,7 +322,7 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
     },
     artist: {
-        fontSize: 11,
+        fontSize: 12,
         fontFamily: 'Inter_500Medium',
     },
     progressRail: {
@@ -340,15 +346,15 @@ const styles = StyleSheet.create({
         flexShrink: 0,
     },
     controlBtn: {
-        width: 36,
-        height: 36,
+        width: 44,
+        height: 44,
         alignItems: 'center',
         justifyContent: 'center',
     },
     closeBtn: {
-        width: 28,
-        height: 28,
-        borderRadius: 14,
+        width: 44,
+        height: 44,
+        borderRadius: 22,
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: 'rgba(255,255,255,0.08)',
