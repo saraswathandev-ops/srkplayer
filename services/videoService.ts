@@ -243,13 +243,7 @@ function createClipUri(sourceVideoId: string, clipStart: number, clipEnd: number
 }
 
 function isAppManagedUri(uri?: string | null) {
-  if (!uri) return false;
-
-  const roots = [FileSystem.documentDirectory, FileSystem.cacheDirectory].filter(
-    (value): value is string => Boolean(value)
-  );
-
-  return roots.some((root) => uri.startsWith(root));
+  return Boolean(uri && FileSystem.isAppOwnedFileUri(uri));
 }
 
 export async function getVideoById(id: string): Promise<VideoItem | null> {
@@ -886,17 +880,21 @@ export async function deleteVideo(
     [id]
   );
 
+  if (!existing) return;
   if (mode === "temporary") {
+    _cacheEvict(id);
     await db.runAsync(`UPDATE Videos SET isDeleted = 1 WHERE id = ?`, [id]);
     await syncFoldersFromVideos();
     return;
   }
 
   if (mode === "permanent" && existing?.path && !existing.isClip && isAppManagedUri(existing.path)) {
-    await FileSystem.deleteAsync(existing.path, { idempotent: true }).catch(() => undefined);
+    // Retain the record if unlink fails; the user must be able to retry.
+    await FileSystem.deleteAppOwnedFile(existing.path);
   }
 
   await db.runAsync(`DELETE FROM Videos WHERE id = ?`, [id]);
+  _cacheEvict(id);
   if (existing?.thumbnail) {
     const remainingThumbnailRefs = await db.getFirstAsync<{ count: number }>(
       `SELECT COUNT(id) AS count FROM Videos WHERE thumbnail = ?`,
@@ -941,48 +939,18 @@ export async function deleteVideos(
     return;
   }
 
-  // Permanent delete — fetch metadata first, then batch-delete, then clean up files/thumbnails
-  const allPlaceholders = ids.map(() => "?").join(", ");
-  const rows = await db.getAllAsync<DeleteVideoRow>(
-    `SELECT thumbnail, folder, path, isClip FROM Videos WHERE id IN (${allPlaceholders})`,
-    ids
-  );
-
-  for (const row of rows) {
-    if (row.path && !row.isClip && isAppManagedUri(row.path)) {
-      await FileSystem.deleteAsync(row.path, { idempotent: true }).catch(() => undefined);
+  // Perform destructive operations sequentially; do not purge metadata for
+  // files whose removal failed. External files are never physically removed.
+  let failed = 0;
+  for (const id of new Set(ids)) {
+    try {
+      await deleteVideo(id, "permanent");
+    } catch (error) {
+      failed++;
+      console.warn("Permanent removal failed", error);
     }
   }
-
-  for (const id of ids) _cacheEvict(id);
-
-  await db.withTransactionAsync(async () => {
-    const chunks = chunkArray(ids, 200);
-    for (const chunk of chunks) {
-      const placeholders = chunk.map(() => "?").join(", ");
-      await db.runAsync(`DELETE FROM Videos WHERE id IN (${placeholders})`, chunk);
-    }
-  });
-
-  // Clean up thumbnails that are no longer referenced
-  const uniqueThumbnails = [...new Set(rows.map((r) => r.thumbnail).filter(Boolean))] as string[];
-  for (const thumbnail of uniqueThumbnails) {
-    const ref = await db.getFirstAsync<{ count: number }>(
-      `SELECT COUNT(id) AS count FROM Videos WHERE thumbnail = ?`,
-      [thumbnail]
-    );
-    if (Number(ref?.count ?? 0) === 0) {
-      await deleteStoredThumbnail(thumbnail);
-    }
-  }
-
-  await syncFoldersFromVideos();
-}
-
-export async function clearAllVideos() {
-  await initDB();
-  await db.execAsync("DELETE FROM Videos");
-  await syncFoldersFromVideos();
+  if (failed) throw new Error(`${failed} item(s) could not be removed. Check the recycle bin and retry.`);
 }
 
 export async function getDeletedVideos() {
@@ -996,6 +964,7 @@ export async function getDeletedVideos() {
 export async function restoreVideo(id: string) {
   await initDB();
   await db.runAsync(`UPDATE Videos SET isDeleted = 0 WHERE id = ?`, [id]);
+  _cacheEvict(id);
   await syncFoldersFromVideos();
 }
 
@@ -1003,11 +972,13 @@ export async function restoreVideos(ids: string[]) {
   if (ids.length === 0) return;
   await initDB();
 
-  const placeholders = ids.map(() => "?").join(", ");
-  await db.runAsync(
-    `UPDATE Videos SET isDeleted = 0 WHERE id IN (${placeholders})`,
-    ids
-  );
+  await db.withTransactionAsync(async () => {
+    for (const chunk of chunkArray([...new Set(ids)], 200)) {
+      const placeholders = chunk.map(() => "?").join(", ");
+      await db.runAsync(`UPDATE Videos SET isDeleted = 0 WHERE id IN (${placeholders})`, chunk);
+      for (const id of chunk) _cacheEvict(id);
+    }
+  });
   await syncFoldersFromVideos();
 }
 

@@ -329,12 +329,17 @@ export default function LibraryScreen() {
           onPress: async () => {
             const ids = [...selectedVideoIds];
             clearSelection();
-            await removeVideos(ids, "temporary");
+            try {
+              await removeVideos(ids, "temporary");
+              await loadInitialVideos();
+            } catch (error) {
+              Alert.alert("Could not remove selected items", error instanceof Error ? error.message : "Please retry.");
+            }
           },
         },
       ]
     );
-  }, [selectedVideoIds, removeVideos, clearSelection]);
+  }, [selectedVideoIds, removeVideos, clearSelection, loadInitialVideos]);
 
   const handleAddToPlaylist = useCallback((playlistId: string) => {
     const ids = [...selectedVideoIds];

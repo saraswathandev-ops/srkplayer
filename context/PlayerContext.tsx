@@ -221,7 +221,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const removeVideos = useCallback(
     async (ids: string[], mode: VideoDeleteMode = "temporary") => {
-      await deleteStoredVideos(ids, mode);
+      try {
+        await deleteStoredVideos(ids, mode);
+      } catch (error) {
+        await reloadVideos();
+        await refreshPlaylists();
+        throw error;
+      }
       const idSet = new Set(ids);
       setVideos((prev) => prev.filter((video) => !idSet.has(video.id)));
       setCurrentVideo((prev) => (prev && idSet.has(prev.id) ? null : prev));
@@ -451,10 +457,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const emptyRecycleBin = useCallback(async () => {
     const deleted = await getStoredDeletedVideos();
-    await Promise.all(
-      deleted.map((video) => deleteStoredVideo(video.id, "permanent"))
-    );
-  }, []);
+    try {
+      await deleteStoredVideos(deleted.map(video => video.id), "permanent");
+    } finally {
+      await reloadVideos();
+      await refreshPlaylists();
+    }
+  }, [reloadVideos, refreshPlaylists]);
 
   const updateSettings = useCallback(
     async (newSettings: Partial<PlayerSettings>) => {

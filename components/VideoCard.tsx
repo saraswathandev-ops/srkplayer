@@ -1,7 +1,7 @@
 import Feather from 'react-native-vector-icons/Feather';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import ReactNativeHapticFeedback from "react-native-haptic-feedback";
-import RNFS from "react-native-fs";
+import { isAppOwnedFileUri } from "@/utils/FileSystem";
 import FastImage from "react-native-fast-image";
 import { useNavigation } from "@react-navigation/native";
 import React, { memo, type ReactNode, useCallback, useMemo, useState } from "react";
@@ -59,11 +59,7 @@ function VideoCardComponent({
     .trim()
     .charAt(0)
     .toUpperCase();
-  const appStorageRoots = [RNFS.DocumentDirectoryPath, RNFS.CachesDirectoryPath].filter(
-    (value): value is string => Boolean(value)
-  ).map(root => 'file://' + root);
-  const supportsPermanentDelete =
-    !video.isClip && appStorageRoots.some((root) => video.uri.startsWith(root));
+  const supportsPermanentDelete = !video.isClip && isAppOwnedFileUri(video.uri);
 
   // Removed on-the-fly ensureVideoThumbnail to improve scroll performance.
   // Thumbnails are now fully generated automatically in the background by PlayerContext.
@@ -105,7 +101,7 @@ function VideoCardComponent({
             {
               text: "Remove",
               style: "destructive",
-              onPress: () => removeVideo(video.id, "temporary"),
+              onPress: () => void removeVideo(video.id, "temporary").catch(() => Alert.alert("Could not remove", "Please try again.")),
             },
           ]),
       },
@@ -148,7 +144,7 @@ function VideoCardComponent({
                   {
                     text: "Delete",
                     style: "destructive" as const,
-                    onPress: () => removeVideo(video.id, "permanent"),
+                    onPress: () => void removeVideo(video.id, "permanent").catch(() => Alert.alert("Could not delete", "The file could not be removed. Check storage access and retry.")),
                   },
                 ]
               ),
