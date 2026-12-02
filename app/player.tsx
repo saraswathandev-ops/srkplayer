@@ -67,6 +67,7 @@ import {
 import { useTrackPlayer } from "@/context/TrackPlayerContext";
 import { type VideoItem } from "@/types/player";
 import { formatDuration } from "@/utils/formatters";
+import { recordPlaybackDiagnostic } from "@/services/playbackDiagnostics";
 import { getThumbnailUri } from "@/utils/thumbnailSource";
 import { log } from "@/utils/logger";
 import {
@@ -84,7 +85,6 @@ import {
   MIN_RESUME_POSITION_SECONDS,
 } from "@/services/playbackProgressService";
 import { getVideosByFolder, saveVideoDimensions } from "@/services/videoService";
-import { recordPlaybackDiagnostic } from "@/services/playbackDiagnostics";
 import { cancelVideoToAudioConversion, convertVideoToAudio, type AudioConversionFormat } from "@/services/videoAudioConversion";
 
 const L = log('VideoPlayer');
@@ -3396,17 +3396,17 @@ const displayedPosition = seekPreviewPosition ?? position;
               }}
               onLoad={(data) => {
                 if (!isCurrentPlaybackSession()) return;
-                if (settings.playbackDiagnostics) {
-                  const tracks = data.videoTracks;
-                  const reportedCodec = (tracks?.find(track => track.selected) ?? tracks?.[0])?.codecs;
-                  recordPlaybackDiagnostic(useLibVlc ? "libvlc" : "media3", "loaded", reportedCodec);
-                }
                 try {
                   logVideoLoadEvent("loaded", {
                     duration: data.duration,
                     naturalSize: data.naturalSize,
                     audioTracks: data.audioTracks?.length ?? 0,
                   });
+                  if (settings.playbackDiagnostics) {
+                    const tracks = data.videoTracks;
+                    const reportedCodec = (tracks?.find(track => track.selected) ?? tracks?.[0])?.codecs;
+                    recordPlaybackDiagnostic(useLibVlc ? "libvlc" : "media3", "loaded", reportedCodec);
+                  }
                   const shim = playerRef.current as any;
                   if (shim) {
                     shim._setDuration?.(data.duration);
