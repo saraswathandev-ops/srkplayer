@@ -10,7 +10,15 @@ export type VideoThumbnailSource = string | ImageSource;
 
 export type SortMode = "name" | "date" | "size";
 export type LibraryFilters = { format?: "mp4" | "mkv" | "avi" | "webm" | "mov"; duration?: "short" | "medium" | "long"; size?: "small" | "medium" | "large"; watched?: "watched" | "unwatched" };
-export type MediaPageOptions = { limit: number; offset: number; mediaType?: MediaType; query?: string; sortMode?: SortMode; filters?: LibraryFilters };
+export type MediaPageOptions = {
+  limit: number;
+  offset: number;
+  mediaType?: MediaType;
+  query?: string;
+  sortMode?: SortMode;
+  filters?: LibraryFilters;
+  activity?: "favorites" | "recent" | "mostPlayed";
+};
 export type MediaType = "video" | "audio";
 export type VideoDeleteMode = "temporary" | "permanent";
 export const FONT_SIZE_OPTIONS = ["small", "medium", "large"] as const;
