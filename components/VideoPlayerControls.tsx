@@ -5,6 +5,7 @@ import ReactNativeHapticFeedback from "react-native-haptic-feedback";
 import LinearGradient from "react-native-linear-gradient";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -19,6 +20,8 @@ import { ui } from "@/constants/ui";
 import { formatDuration } from "@/utils/formatters";
 import { PlayerControlSheet, type PlayerControlAction } from "@/components/player/PlayerControlSheet";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { useSeekPreviewFrame } from "@/features/playback/hooks/useSeekPreviewFrame";
+import type { VideoChapter } from "@/components/player/VideoSurface";
 
 const LOCK_HOLD_UNLOCK_MS = 1000;
 const TIMELINE_SEEK_STEP_SECONDS = 10;
@@ -44,6 +47,9 @@ type Props = {
   backgroundPlay: boolean;
   orientationMode: "default" | "portrait" | "landscape";
   seekPreviewPosition?: number | null;
+  seekPreviewSource?: string | null;
+  seekPreviewOffset?: number;
+  chapters?: VideoChapter[];
   forcedAspectRatio?: string | null;
   decoderMode?: string;
   resolutionLabel?: string;
@@ -111,6 +117,9 @@ export function VideoPlayerControls({
   backgroundPlay,
   orientationMode,
   seekPreviewPosition,
+  seekPreviewSource,
+  seekPreviewOffset = 0,
+  chapters,
   forcedAspectRatio,
   decoderMode,
   resolutionLabel,
@@ -205,6 +214,15 @@ export function VideoPlayerControls({
     : null;
   const progress = previewProgress ?? reportedProgress;
   const timelineEnabled = visible && !isLocked && safeDuration > 0 && barWidth > 0;
+  const previewSeconds = timelineEnabled && previewProgress !== null ? previewProgress * safeDuration : null;
+  const previewFrame = useSeekPreviewFrame(seekPreviewSource, previewSeconds === null ? null : previewSeconds + seekPreviewOffset);
+  const markers = useMemo(() => (chapters ?? []).filter(chapter => chapter.startMs >= 0 && chapter.startMs / 1000 < safeDuration), [chapters, safeDuration]);
+  const previewChapter = previewSeconds === null
+    ? undefined
+    : markers.reduce<VideoChapter | undefined>((previous, chapter) =>
+      chapter.startMs / 1000 <= previewSeconds ? chapter : previous, undefined);
+  const previewWidth = Math.min(144, barWidth);
+  const previewLeft = Math.max(0, Math.min(barWidth - previewWidth, progress * barWidth - previewWidth / 2));
 
   const progressAtX = useCallback((x: number) => {
     if (barWidth <= 0 || !Number.isFinite(x)) return null;
@@ -647,9 +665,15 @@ export function VideoPlayerControls({
               onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
               style={styles.progressContainer}
             >
-              {previewProgress !== null ? (
-                <View style={styles.seekPreviewBadge} pointerEvents="none" accessible={false}>
-                  <Text style={styles.seekPreviewText}>{formatDuration(previewProgress * safeDuration)}</Text>
+              {previewSeconds !== null ? (
+                <View style={[styles.seekPreviewBadge, { width: previewWidth, left: previewLeft }]} pointerEvents="none" accessible={false}>
+                  {previewFrame ? <Image source={{ uri: previewFrame }} style={styles.seekPreviewImage} resizeMode="cover" accessible={false} /> : null}
+                  <Text style={styles.seekPreviewText}>{formatDuration(previewSeconds)}</Text>
+                  {previewChapter ? (
+                    <Text style={styles.seekPreviewChapter} numberOfLines={1}>
+                      {previewChapter.title || `Chapter ${previewChapter.index + 1}`}
+                    </Text>
+                  ) : null}
                 </View>
               ) : null}
               <View style={styles.timeRow} pointerEvents="none" accessible={false}>
@@ -658,6 +682,9 @@ export function VideoPlayerControls({
               </View>
               <View style={styles.progressTrack} pointerEvents="none">
                 <View style={[styles.progressFill, { width: `${progress * 100}%` as const }]} />
+                {markers.map(chapter => (
+                  <View key={chapter.index} style={[styles.chapterMarker, { left: `${chapter.startMs / 10 / safeDuration}%` as const }]} />
+                ))}
                 <View style={[styles.progressThumb, { left: `${progress * 100}%` as const }]} />
               </View>
             </View>
@@ -1115,7 +1142,7 @@ const styles = StyleSheet.create({
   seekPreviewBadge: {
     position: "absolute",
     bottom: "100%",
-    alignSelf: "center",
+    gap: 3,
     backgroundColor: "rgba(20,24,34,0.94)",
     borderRadius: 12,
     paddingHorizontal: 8,
@@ -1128,7 +1155,11 @@ const styles = StyleSheet.create({
     color: "#fff",
     fontSize: 11,
     fontFamily: "Inter_700Bold",
+    textAlign: "center",
   },
+  seekPreviewImage: { width: "100%", aspectRatio: 16 / 9, borderRadius: 6 },
+  seekPreviewChapter: { color: "#D9E1EE", fontSize: 11, textAlign: "center" },
+  chapterMarker: { position: "absolute", width: 2, height: 8, top: -2, borderRadius: 1, backgroundColor: "#FFF" },
   progressContainer: {
     minHeight: PLAYER_UI.timeline.touch,
     paddingVertical: ui.space.sm,
