@@ -72,6 +72,7 @@ import {
 import { useTrackPlayer } from "@/context/TrackPlayerContext";
 import { type VideoItem } from "@/types/player";
 import { formatDuration } from "@/utils/formatters";
+import { recordPlaybackDiagnostic } from "@/services/playbackDiagnostics";
 import { getThumbnailUri } from "@/utils/thumbnailSource";
 import { log } from "@/utils/logger";
 import {
@@ -3386,6 +3387,11 @@ const displayedPosition = seekPreviewPosition ?? position;
                 if (!isCurrentPlaybackSession()) return;
                 const recovery = recover();
                 if (recovery === "ignored") return;
+                if (settings.playbackDiagnostics) {
+                  const outcome = recovery === "software" ? "retry-software" :
+                    recovery === "media3" ? "retry-media3" : "failed";
+                  recordPlaybackDiagnostic(useLibVlc ? "libvlc" : "media3", outcome);
+                }
                 L.error('playback error', { id: videoId, error });
                 if (recovery === "software" || recovery === "media3") {
                   const position = playerRef.current?.currentTime ?? 0;
@@ -3434,6 +3440,11 @@ const displayedPosition = seekPreviewPosition ?? position;
                     naturalSize: data.naturalSize,
                     audioTracks: data.audioTracks?.length ?? 0,
                   });
+                  if (settings.playbackDiagnostics) {
+                    const tracks = data.videoTracks;
+                    const reportedCodec = (tracks?.find(track => track.selected) ?? tracks?.[0])?.codecs;
+                    recordPlaybackDiagnostic(useLibVlc ? "libvlc" : "media3", "loaded", reportedCodec);
+                  }
                   const shim = playerRef.current as any;
                   if (shim) {
                     shim._setDuration?.(data.duration);

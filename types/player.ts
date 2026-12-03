@@ -134,6 +134,7 @@ export type PlayerSettings = {
   videoAutoAdvance?: boolean;
   backgroundPlay: boolean;
   videoEngine: "media3" | "libvlc";
+  playbackDiagnostics: boolean;
   rememberPosition: boolean;
   doubleTapSeek: number;
   swipeVolume: boolean;
@@ -222,6 +223,7 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   autoPlay: true,
   backgroundPlay: true,
   videoEngine: "media3",
+  playbackDiagnostics: false,
   rememberPosition: true,
   doubleTapSeek: 10,
   swipeVolume: true,
