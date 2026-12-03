@@ -72,8 +72,10 @@ import {
 import { useTrackPlayer } from "@/context/TrackPlayerContext";
 import { type VideoItem } from "@/types/player";
 import { formatDuration } from "@/utils/formatters";
+import { recordPlaybackDiagnostic } from "@/services/playbackDiagnostics";
 import { getThumbnailUri } from "@/utils/thumbnailSource";
 import { log } from "@/utils/logger";
+import { parseHttpsStreamUrl } from "@/services/networkStream";
 import {
   getPlayerBrightness,
   resetBrightnessGestureThrottle,
@@ -92,12 +94,14 @@ import { getPrivateFolderNames } from "@/services/folderService";
 import { moveUpcomingVideo, nextQueuedVideo, orderVideoQueue } from "@/features/playback/videoQueue";
 import { getMedia3SubtitleSelector, getPlaybackCapabilities, parsePlaybackSpeed } from "@/features/playback/playbackSettings";
 import { getVideosByFolder, saveVideoDimensions } from "@/services/videoService";
+import { canFindSubtitleSidecar, findSubtitleSidecar } from "@/services/subtitleSidecar";
 import { cancelVideoToAudioConversion, convertVideoToAudio, type AudioConversionFormat } from "@/services/videoAudioConversion";
 
 const L = log('VideoPlayer');
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const VOLUME_BOOST_LEVELS = [1, 1.25, 1.5, 2];
 const CONTROL_TIMEOUT = 3000;
+const STREAM_STARTUP_TIMEOUT = 20000;
 const RESUME_COUNTDOWN_SEC = 3;
 const HUD_TIMEOUT = 1000;
 const SCREENSHOT_PREVIEW_TIMEOUT = 3000;
@@ -463,8 +467,16 @@ function getAbsolutePlaybackPosition(
 export default function PlayerScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
-  const { id, folder: routeFolder } = route.params || { id: "", folder: undefined };
+  const { id, folder: routeFolder, streamUrl: routeStreamUrl } = route.params ?? {};
   const routeVideoId = Array.isArray(id) ? id[0] : id;
+  const streamVideo = useMemo<VideoItem | null>(() => {
+    if (typeof routeStreamUrl !== "string" || typeof routeVideoId !== "string") return null;
+    const uri = parseHttpsStreamUrl(routeStreamUrl);
+    return uri ? {
+      id: routeVideoId, uri, title: "Network Stream", mediaType: "video",
+      duration: 0, size: 0, dateAdded: Date.now(), isFavorite: false, playCount: 0,
+    } : null;
+  }, [routeStreamUrl, routeVideoId]);
   const {
     videos,
     settings,
@@ -481,11 +493,14 @@ export default function PlayerScreen() {
     removeVideo,
     addVideo,
   } = usePlayer();
+  const backgroundPlay = settings.backgroundPlay && !streamVideo;
+  const rememberPosition = settings.rememberPosition && !streamVideo;
   const { playAudio, stopPlayer: stopAudioSession } = useTrackPlayer();
   const insets = useSafeAreaInsets();
 
   const [activeVideoId, setActiveVideoId] = useState(routeVideoId);
-  const [isPlaying, setIsPlaying] = useState(settings.autoPlay);
+  const [isPlaying, setIsPlaying] = useState(Boolean(streamVideo) || settings.autoPlay);
+  const [streamAttempt, setStreamAttempt] = useState(0);
   const [position, setPosition] = useState(0);
   const [abRepeat, setAbRepeat] = useState<{ session: string; a: number; b: number | null } | null>(null);
   const abRepeatRef = useRef<typeof abRepeat>(null);
@@ -570,6 +585,7 @@ export default function PlayerScreen() {
   const [chapterMetadata, setChapterMetadata] = useState<{ session: string; chapters: VideoChapter[] } | null>(null);
   const [subtitleSelection, setSubtitleSelection] = useState<{ session: string; track?: number }>();
   const [externalSubtitle, setExternalSubtitle] = useState<{ uri: string; file: string; name: string }>();
+  const subtitleRequestRef = useRef(0);
   const [subtitleDelay, setSubtitleDelay] = useState<{ key: string; milliseconds: number } | null>(null);
   const [subtitleDelayRejected, setSubtitleDelayRejected] = useState(false);
   const [audioDelay, setAudioDelay] = useState<{ key: string; milliseconds: number } | null>(null);
@@ -602,7 +618,7 @@ export default function PlayerScreen() {
   const seekPreviewPositionRef = useRef<number | null>(null);
   const hasRestoredPosition = useRef(false);
   const isMounted = useRef(true);
-  const backgroundPlayRef = useRef(settings.backgroundPlay);
+  const backgroundPlayRef = useRef(backgroundPlay);
   const backgroundHandoffRef = useRef<{ videoId: string; active: boolean } | null>(null);
   const lastSavedPosition = useRef(0);
   const completionHandledVideoId = useRef<string | null>(null);
@@ -784,7 +800,7 @@ export default function PlayerScreen() {
     let cancelled = false;
 
     async function loadStoredVideo() {
-      if (!activeVideoId) {
+      if (!activeVideoId || streamVideo) {
         setStoredVideo(null);
         return;
       }
@@ -808,15 +824,16 @@ export default function PlayerScreen() {
     return () => {
       cancelled = true;
     };
-  }, [activeVideoId, currentVideo, fetchVideoById, videos]);
+  }, [activeVideoId, currentVideo, fetchVideoById, streamVideo, videos]);
 
   const video = useMemo(() => {
+    if (streamVideo) return streamVideo;
     const listedVideo = videos.find((item) => item.id === activeVideoId);
     if (listedVideo) return listedVideo;
     if (currentVideo?.id === activeVideoId) return currentVideo;
     if (storedVideo?.id === activeVideoId) return storedVideo;
     return null;
-  }, [activeVideoId, currentVideo, storedVideo, videos]);
+  }, [activeVideoId, currentVideo, storedVideo, streamVideo, videos]);
   const hydratedVideos = useMemo(() => {
     if (!video || videos.some((item) => item.id === video.id)) return videos;
     return [video, ...videos];
@@ -851,10 +868,11 @@ export default function PlayerScreen() {
   }, [navigation]);
 
   const videoQueue = useMemo(() => {
+    if (streamVideo) return [streamVideo];
     if (!privateFolders || privateFolders.has(video?.folder ?? "")) return [];
     const items = routeFolder ? (folderQueue?.folder === routeFolder ? folderQueue.items : []) : hydratedVideos;
     return orderVideoQueue(items, privateFolders, queueOrder);
-  }, [folderQueue, hydratedVideos, privateFolders, queueOrder, routeFolder, video?.folder]);
+  }, [folderQueue, hydratedVideos, privateFolders, queueOrder, routeFolder, streamVideo, video?.folder]);
   const audioQueue = useMemo(() => hydratedVideos.filter((item) => item.mediaType === "audio"), [hydratedVideos]);
   const mediaType = video?.mediaType ?? "video";
   const isAudioMode = mediaType === "audio";
@@ -894,14 +912,34 @@ export default function PlayerScreen() {
   const safeSelectedAudioTrackIndex = selectedAudioTrack?.index ?? null;
   const audioTrackLabel = audioTracks.length > 1 ? getAudioTrackLabel(selectedAudioTrack) : "Audio";
   const { useLibVlc, effectiveSoftwareDecoding, recover, forceMedia3, resetRecovery } = usePlaybackRecovery(
-    videoId, validatedPlaybackUri, isVlcVideoAvailable && settings.videoEngine === "libvlc", decoderMode === "sw"
+    videoId, validatedPlaybackUri, !streamVideo && isVlcVideoAvailable && settings.videoEngine === "libvlc", decoderMode === "sw"
   );
-  const trackSheetSession = JSON.stringify([videoId, validatedPlaybackUri, useLibVlc, effectiveSoftwareDecoding]);
+  const trackSheetSession = JSON.stringify([videoId, validatedPlaybackUri, useLibVlc, effectiveSoftwareDecoding, streamAttempt]);
   const isCurrentPlaybackSession = usePlaybackSessionGuard(trackSheetSession);
   const holdSpeedActive = holdSpeedSession === trackSheetSession && !isLocked;
   useLayoutEffect(() => {
     pendingSeekAbsoluteRef.current = null;
   }, [playbackUri, videoId]);
+  const streamStartupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopStreamStartupTimer = useCallback(() => {
+    if (streamStartupTimer.current) clearTimeout(streamStartupTimer.current);
+    streamStartupTimer.current = null;
+  }, []);
+  const failStream = useCallback((message: string) => {
+    stopStreamStartupTimer();
+    playerRef.current?.pause();
+    setIsPlaying(false);
+    setIsBuffering(false);
+    setPlaybackStartupError(message);
+  }, [stopStreamStartupTimer]);
+  useLayoutEffect(() => {
+    if (!streamVideo || !validatedPlaybackUri) return;
+    streamStartupTimer.current = setTimeout(
+      () => failStream("The stream took too long to open. Check the connection and try again."),
+      STREAM_STARTUP_TIMEOUT
+    );
+    return stopStreamStartupTimer;
+  }, [failStream, stopStreamStartupTimer, streamAttempt, streamVideo, validatedPlaybackUri]);
   const abSupported = !isAudioMode && !video?.isClip && !!validatedPlaybackUri &&
     /^(file|content):/i.test(validatedPlaybackUri) && Number.isFinite(duration) && duration >= 3;
   const currentAb = abSupported && abRepeat?.session === trackSheetSession ? abRepeat : null;
@@ -958,20 +996,31 @@ export default function PlayerScreen() {
   const chooseSubtitle = (track?: number) => {
     if (!isCurrentPlaybackSession() || isLocked || capabilities.subtitles) return;
     if (media3Subtitles && track !== undefined && track >= 0 && !getMedia3SubtitleSelector(subtitleTracks, track)) return;
+    subtitleRequestRef.current += 1;
     setSubtitleSelection({ session: trackSheetSession, track });
     setTrackSheet(null);
   };
-  const importSubtitle = async () => {
+  const importSubtitle = async (findMatchingFile = false) => {
     setTrackSheet(null);
     if (!useLibVlc || !validatedPlaybackUri || isLocked || !isCurrentPlaybackSession()) return;
+    const request = ++subtitleRequestRef.current;
+    const isCurrentRequest = () => isCurrentPlaybackSession() && request === subtitleRequestRef.current;
     try {
-      const file = await DocumentPicker.pickSingle({ copyTo: "cachesDirectory" });
-      if (!isCurrentPlaybackSession()) return;
-      if (!file.fileCopyUri) throw new Error("Subtitle could not be copied");
+      const subtitle = findMatchingFile
+        ? await findSubtitleSidecar(validatedPlaybackUri)
+        : await DocumentPicker.pickSingle({ copyTo: "cachesDirectory" }).then(file => {
+          if (!file.fileCopyUri) throw new Error("Subtitle could not be copied");
+          return { file: file.fileCopyUri, name: file.name || "External subtitle" };
+        });
+      if (!isCurrentRequest()) return;
+      if (!subtitle) {
+        Alert.alert("No matching subtitle found", "You can choose a subtitle file manually.");
+        return;
+      }
       setSubtitleSelection({ session: trackSheetSession });
-      setExternalSubtitle({ uri: validatedPlaybackUri, file: file.fileCopyUri, name: file.name || "External subtitle" });
+      setExternalSubtitle({ uri: validatedPlaybackUri, ...subtitle });
     } catch (error) {
-      if (isCurrentPlaybackSession() && !DocumentPicker.isCancel(error)) {
+      if (isCurrentRequest() && !DocumentPicker.isCancel(error)) {
         Alert.alert("Could not open subtitles", "Select an accessible subtitle file and try again.");
       }
     }
@@ -1001,8 +1050,8 @@ export default function PlayerScreen() {
     const instance = createVideoPlayerShim(videoRef);
     instance.loop = Boolean(!video?.isClip && (settings.loopMode === "one" || (settings.loopMode === "all" && videoQueue.length <= 1)));
     instance.playbackRate = settings.speed;
-    applyPlayerAudioState(instance, { volume, volumeBoost, isMuted, backgroundPlay: settings.backgroundPlay });
-    if (settings.autoPlay) instance.play();
+    applyPlayerAudioState(instance, { volume, volumeBoost, isMuted, backgroundPlay });
+    if (streamVideo || settings.autoPlay) instance.play();
     playerRef.current = instance;
   }
 
@@ -1030,7 +1079,7 @@ export default function PlayerScreen() {
         volume,
         volumeBoost,
         isMuted,
-        backgroundPlay: settings.backgroundPlay,
+        backgroundPlay,
       });
     } catch {
       clearReleasedPlayer(player);
@@ -1038,7 +1087,7 @@ export default function PlayerScreen() {
   }, [
     isMuted,
     player,
-    settings.backgroundPlay,
+    backgroundPlay,
     settings.loopMode,
     settings.speed,
     volume,
@@ -1076,10 +1125,10 @@ export default function PlayerScreen() {
     setValidatedPlaybackUri(null);
     setPlaybackStartupError(null);
     setResumePrompt(null);
-    setResumeCheckPending(Boolean(videoId && settings.rememberPosition));
+    setResumeCheckPending(Boolean(videoId && rememberPosition));
     hasRestoredPosition.current = false;
     lastSavedPosition.current = 0;
-  }, [settings.rememberPosition, updateAbRepeat, videoId]);
+  }, [rememberPosition, updateAbRepeat, videoId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1091,7 +1140,7 @@ export default function PlayerScreen() {
         return;
       }
 
-      if (!videoId || !settings.rememberPosition) {
+      if (!videoId || !rememberPosition) {
         setResumeCheckPending(false);
         return;
       }
@@ -1149,7 +1198,7 @@ export default function PlayerScreen() {
     };
   }, [
     getPlaybackProgress,
-    settings.rememberPosition,
+    rememberPosition,
     video,
     videoId,
   ]);
@@ -1225,8 +1274,8 @@ export default function PlayerScreen() {
   }, [video?.duration, video?.title, videoId]);
 
   useEffect(() => {
-    backgroundPlayRef.current = settings.backgroundPlay;
-  }, [settings.backgroundPlay]);
+    backgroundPlayRef.current = backgroundPlay;
+  }, [backgroundPlay]);
 
   useEffect(() => {
     const nextVolume = clamp01(settings.defaultVolume);
@@ -1240,7 +1289,7 @@ export default function PlayerScreen() {
 
   useEffect(() => {
     if (!player) return;
-    if (!video || hasRestoredPosition.current || resumeCheckPending) {
+    if (!video || streamVideo || hasRestoredPosition.current || resumeCheckPending) {
       return;
     }
 
@@ -1280,7 +1329,7 @@ export default function PlayerScreen() {
     }
 
     hasRestoredPosition.current = true;
-  }, [player, resumeCheckPending, resumePrompt, sourceDuration, video, clearReleasedPlayer]);
+  }, [player, resumeCheckPending, resumePrompt, sourceDuration, streamVideo, video, clearReleasedPlayer]);
 
   useEffect(() => {
     if (sleepTimerRemaining === null || sleepTimerRemaining <= 0) return;
@@ -1437,7 +1486,7 @@ export default function PlayerScreen() {
   }, [resumePrompt]);
 
   const pipAndroidAvailable = Platform.OS === "android" && Number(Platform.Version) >= 26;
-  const pipReady = pipAndroidAvailable && !isAudioMode && !useLibVlc &&
+  const pipReady = pipAndroidAvailable && !isAudioMode && !streamVideo && !useLibVlc &&
     pipReadySession === trackSheetSession && Boolean(validatedPlaybackUri) && !playbackStartupError;
   const pip = useVideoPictureInPicture({
     session: trackSheetSession,
@@ -1487,7 +1536,7 @@ export default function PlayerScreen() {
 
       if (nextState === "background" || nextState === "inactive") {
         if (abRepeatRef.current) updateAbRepeat(null);
-        if (settings.rememberPosition && nextPosition > 0) {
+        if (rememberPosition && nextPosition > 0) {
           void updateLastPosition(
             videoId,
             nextPosition,
@@ -1497,7 +1546,7 @@ export default function PlayerScreen() {
 
         if (ownsPictureInPictureBackground(trackSheetSession)) return;
 
-        if (settings.backgroundPlay && playbackUri && player.playing && isTrackPlayerAvailable && !backgroundHandoffRef.current?.active) {
+        if (backgroundPlay && playbackUri && player.playing && isTrackPlayerAvailable && !backgroundHandoffRef.current?.active) {
           try {
             const { queue, index } = buildHandoffQueue(videoQueue, video, playbackUri, currentIndex);
             backgroundHandoffRef.current = { videoId, active: true };
@@ -1518,7 +1567,7 @@ export default function PlayerScreen() {
             if (backgroundHandoffRef.current?.videoId === videoId) backgroundHandoffRef.current = null;
             console.log("TrackPlayer background handoff failed", e);
           }
-        } else if (!settings.backgroundPlay) {
+        } else if (!backgroundPlay) {
           try {
             player.pause();
             setIsPlaying(false);
@@ -1571,8 +1620,8 @@ export default function PlayerScreen() {
     player,
     position,
     sourceDuration,
-    settings.backgroundPlay,
-    settings.rememberPosition,
+    backgroundPlay,
+    rememberPosition,
     playbackUri,
     playAudio,
     updateLastPosition,
@@ -1993,13 +2042,13 @@ export default function PlayerScreen() {
           volume: clampedVolume,
           volumeBoost,
           isMuted: nextMuted,
-          backgroundPlay: settings.backgroundPlay,
+          backgroundPlay,
         });
       }
       scheduleVolumeSettingSave(clampedVolume);
       showVolumeHud(clampedVolume);
     },
-    [activeGestureMode, player, scheduleVolumeSettingSave, settings.backgroundPlay, showVolumeHud, volumeBoost]
+    [activeGestureMode, player, scheduleVolumeSettingSave, backgroundPlay, showVolumeHud, volumeBoost]
   );
 
   const handleSetBrightness = useCallback(
@@ -2067,12 +2116,12 @@ export default function PlayerScreen() {
         volume: targetVolume,
         volumeBoost,
         isMuted: targetVolume <= 0.001,
-        backgroundPlay: settings.backgroundPlay,
+        backgroundPlay,
       });
     }
     scheduleVolumeSettingSave(targetVolume);
     showVolumeHud(targetVolume);
-  }, [isMuted, player, scheduleVolumeSettingSave, settings.backgroundPlay, showVolumeHud, volumeBoost]);
+  }, [isMuted, player, scheduleVolumeSettingSave, backgroundPlay, showVolumeHud, volumeBoost]);
 
   const handleToggleLoop = useCallback(() => {
     if (!player) return;
@@ -2288,6 +2337,7 @@ export default function PlayerScreen() {
 
   const handleToggleLockMode = useCallback(() => {
     const nextLocked = !isLocked;
+    if (nextLocked) subtitleRequestRef.current += 1;
     setIsLocked(nextLocked);
     setControlsVisible(true);
     if (nextLocked) {
@@ -2374,12 +2424,12 @@ export default function PlayerScreen() {
         volume,
         volumeBoost: nextBoost,
         isMuted,
-        backgroundPlay: settings.backgroundPlay,
+        backgroundPlay,
       });
     }
 
     showVolumeHud(clamp01((volume * nextBoost) / 2));
-  }, [isMuted, player, settings.backgroundPlay, showVolumeHud, volume, volumeBoost]);
+  }, [isMuted, player, backgroundPlay, showVolumeHud, volume, volumeBoost]);
 
   const chooseAudioTrack = (trackIndex: number) => {
     if (!isCurrentPlaybackSession() || isLocked) return;
@@ -2510,7 +2560,7 @@ export default function PlayerScreen() {
         )
         : position;
 
-      if (settings.rememberPosition && currentPosition > 0 && completionHandledVideoId.current !== videoId) {
+      if (rememberPosition && currentPosition > 0 && completionHandledVideoId.current !== videoId) {
         void updateLastPosition(
           videoId,
           currentPosition,
@@ -2552,7 +2602,7 @@ export default function PlayerScreen() {
       sourceDuration,
       duration,
       runTransition,
-      settings.rememberPosition,
+      rememberPosition,
       updateLastPosition,
       video,
       videoId,
@@ -2572,13 +2622,13 @@ export default function PlayerScreen() {
     player.pause();
     setIsPlaying(false);
     lastSavedPosition.current = 0;
-    if (settings.rememberPosition) void clearPlaybackProgress(videoId);
+    if (rememberPosition) void clearPlaybackProgress(videoId);
     if (!autoAdvanceEnabled || AppState.currentState !== "active") return;
     const target = nextQueuedVideo(videoQueueRef.current, videoId, loopMode === "all", failedQueueIds.current);
     if (!target) return;
     autoPlayCountdownActiveRef.current = true;
     setAutoPlayCountdown(5);
-  }, [autoAdvanceEnabled, clearPlaybackProgress, loopMode, player, settings.rememberPosition, videoId]);
+  }, [autoAdvanceEnabled, clearPlaybackProgress, loopMode, player, rememberPosition, videoId]);
 
   useEffect(() => {
     if (!playbackStartupError || !advancingQueue.current || !videoId) return;
@@ -2629,7 +2679,7 @@ export default function PlayerScreen() {
           player.pause();
           setIsPlaying(false);
         }
-      } else if (event.type === Event.PlaybackQueueEnded && settings.backgroundPlay) {
+      } else if (event.type === Event.PlaybackQueueEnded && backgroundPlay) {
         // Background auto-play next track
         if (nextVideo) handleNavigateToVideo(nextVideo, "next");
       }
@@ -2788,14 +2838,14 @@ export default function PlayerScreen() {
       ? getRelativePlaybackPosition(video, player.currentTime, sourceDuration || player.duration || duration)
       : position;
 
-    if (videoId && settings.rememberPosition && nextPosition > 0 && completionHandledVideoId.current !== videoId) {
+    if (videoId && rememberPosition && nextPosition > 0 && completionHandledVideoId.current !== videoId) {
       void updateLastPosition(
         videoId,
         nextPosition,
         getPlayableDuration(video, sourceDuration || player.duration || duration || video?.duration || 0)
       );
     }
-    if (settings.backgroundPlay && isTrackPlayerAvailable && player.playing) {
+    if (backgroundPlay && isTrackPlayerAvailable && player.playing) {
       const { queue, index } = buildHandoffQueue(videoQueue, video, playbackUri, currentIndex);
       void (async () => {
         try {
@@ -2806,7 +2856,7 @@ export default function PlayerScreen() {
           // Fallback to local pause behavior when TrackPlayer handoff fails.
         }
       })();
-    } else if (!settings.backgroundPlay) {
+    } else if (!backgroundPlay) {
       player.pause();
     }
     navigation.goBack();
@@ -2817,8 +2867,8 @@ export default function PlayerScreen() {
     playAudio,
     player,
     position,
-    settings.backgroundPlay,
-    settings.rememberPosition,
+    backgroundPlay,
+    rememberPosition,
     showLockedScreenAlert,
     sourceDuration,
     updateLastPosition,
@@ -2900,7 +2950,7 @@ export default function PlayerScreen() {
         setSourceDuration(previous => previous === nextSourceDuration ? previous : nextSourceDuration);
         setIsPlaying(previous => previous === nextIsPlaying ? previous : nextIsPlaying);
 
-        if (videoId && settings.rememberPosition && nextPosition > 0 && completionHandledVideoId.current !== videoId) {
+        if (videoId && rememberPosition && nextPosition > 0 && completionHandledVideoId.current !== videoId) {
           if (Math.abs(nextPosition - lastSavedPosition.current) >= 2) {
             lastSavedPosition.current = nextPosition;
             void updateLastPosition(videoId, nextPosition, nextDuration);
@@ -2950,7 +3000,7 @@ export default function PlayerScreen() {
     clipEndPosition,
     clipStartOffset,
     settings.loopMode,
-    settings.rememberPosition,
+    rememberPosition,
     updateLastPosition,
     video,
     videoId,
@@ -3047,10 +3097,10 @@ const displayedPosition = seekPreviewPosition ?? position;
     outputRange: [0, 1, 0],
   });
   const videoSource = useMemo(
-    () => (playbackUri && validatedPlaybackUri === normalizePlaybackUri(playbackUri)
+    () => (playbackUri && validatedPlaybackUri === normalizePlaybackUri(playbackUri) && !(streamVideo && playbackStartupError)
       ? { uri: validatedPlaybackUri }
       : undefined),
-    [playbackUri, validatedPlaybackUri]
+    [playbackStartupError, playbackUri, streamVideo, validatedPlaybackUri]
   );
   const selectedAudioTrackSource = useMemo(
     () =>
@@ -3087,7 +3137,6 @@ const displayedPosition = seekPreviewPosition ?? position;
       const payload = {
         id: videoId,
         title: video?.title,
-        uri: validatedPlaybackUri,
         sourceStable: videoSource?.uri === validatedPlaybackUri,
         paused: !isPlaying || !validatedPlaybackUri || Boolean(playbackStartupError),
         isPlaying,
@@ -3191,7 +3240,7 @@ const displayedPosition = seekPreviewPosition ?? position;
           : contentFitMode === "cover"
             ? "Expand mode"
             : "Stretch mode",
-        `${getDecoderModeLabel(decoderMode)} decoder`,
+        `${actualDecoderLabel} decoder`,
         effectiveOrientationMode === "default"
           ? "Auto rotate"
           : effectiveOrientationMode === "landscape"
@@ -3203,7 +3252,7 @@ const displayedPosition = seekPreviewPosition ?? position;
       : `Volume ${Math.round(volume * 100)}%${volumeBoost > 1 ? ` + boost ${Math.round(volumeBoost * 100)}%` : ""}`,
     audioTracks.length > 1 ? `Audio ${audioTrackLabel}` : "Single audio",
     nightMode ? "Night mode on" : "Night mode off",
-    settings.backgroundPlay ? "Background audio on" : "Background audio off",
+    backgroundPlay ? "Background audio on" : "Background audio off",
   ];
 
   return (
@@ -3285,8 +3334,8 @@ const displayedPosition = seekPreviewPosition ?? position;
                 Boolean(playbackStartupError) ||
                 resumeCheckPending
               }
-              playInBackground={settings.backgroundPlay}
-              playWhenInactive={settings.backgroundPlay}
+              playInBackground={backgroundPlay}
+              playWhenInactive={backgroundPlay}
               ignoreSilentSwitch="ignore"
               repeat={!abActive && (player?.loop ?? false)}
               rate={holdSpeedActive ? 2 : speed}
@@ -3370,8 +3419,17 @@ const displayedPosition = seekPreviewPosition ?? position;
               }}
               onError={(error) => {
                 if (!isCurrentPlaybackSession()) return;
+                if (streamVideo) {
+                  failStream("The stream could not be played. Check the link and connection, then try again.");
+                  return;
+                }
                 const recovery = recover();
                 if (recovery === "ignored") return;
+                if (settings.playbackDiagnostics) {
+                  const outcome = recovery === "software" ? "retry-software" :
+                    recovery === "media3" ? "retry-media3" : "failed";
+                  recordPlaybackDiagnostic(useLibVlc ? "libvlc" : "media3", outcome);
+                }
                 L.error('playback error', { id: videoId, error });
                 if (recovery === "software" || recovery === "media3") {
                   const position = playerRef.current?.currentTime ?? 0;
@@ -3414,19 +3472,25 @@ const displayedPosition = seekPreviewPosition ?? position;
               }}
               onLoad={(data) => {
                 if (!isCurrentPlaybackSession()) return;
+                stopStreamStartupTimer();
                 try {
                   logVideoLoadEvent("loaded", {
                     duration: data.duration,
                     naturalSize: data.naturalSize,
                     audioTracks: data.audioTracks?.length ?? 0,
                   });
+                  if (settings.playbackDiagnostics) {
+                    const tracks = data.videoTracks;
+                    const reportedCodec = (tracks?.find(track => track.selected) ?? tracks?.[0])?.codecs;
+                    recordPlaybackDiagnostic(useLibVlc ? "libvlc" : "media3", "loaded", reportedCodec);
+                  }
                   const shim = playerRef.current as any;
                   if (shim) {
                     shim._setDuration?.(data.duration);
                   }
                   setDuration(data.duration);
                   setSourceDuration(data.duration);
-                  if (videoId && data.duration > 0) {
+                  if (videoId && !streamVideo && data.duration > 0) {
                     const playableDuration = getPlayableDuration(video, data.duration);
                     if (Math.abs((video?.duration ?? 0) - playableDuration) > 1) {
                       void updateMediaDuration(videoId, playableDuration);
@@ -3466,7 +3530,7 @@ const displayedPosition = seekPreviewPosition ?? position;
                       height > 0
                     ) {
                       setVideoNaturalSize({ width, height });
-                      if (videoId && !isAudioMode && (video?.videoWidth !== width || video?.videoHeight !== height)) {
+                      if (videoId && !streamVideo && !isAudioMode && (video?.videoWidth !== width || video?.videoHeight !== height)) {
                         void saveVideoDimensions(videoId, width, height).catch(error => console.warn("Video metadata save failed", error));
                       }
                     }
@@ -3538,6 +3602,23 @@ const displayedPosition = seekPreviewPosition ?? position;
             <Text style={styles.playerStateMessage}>
               {playbackStartupError ?? "Checking this library item before opening the player."}
             </Text>
+            {streamVideo && playbackStartupError ? (
+              <Pressable
+                accessibilityRole="button"
+                style={styles.playerStateButton}
+                onPress={() => {
+                  setStreamAttempt(attempt => attempt + 1);
+                  setPlaybackStartupError(null);
+                  setIsBuffering(true);
+                  pendingSeekAbsoluteRef.current = null;
+                  setPosition(0);
+                  playerRef.current?.play();
+                  setIsPlaying(true);
+                }}
+              >
+                <Text style={styles.playerStateButtonText}>Retry stream</Text>
+              </Pressable>
+            ) : null}
             {playbackStartupError && useLibVlc && validatedPlaybackUri && playbackErrorHandledVideoId.current === videoId ? (
               <Pressable
                 accessibilityRole="button"
@@ -4090,6 +4171,7 @@ const displayedPosition = seekPreviewPosition ?? position;
             { key: "open", section: "External subtitles", title: "Open subtitle file", value: useLibVlc
               ? externalSubtitle?.uri === validatedPlaybackUri ? externalSubtitle.name : "Choose a file from your device"
               : "Available with LibVLC", disabled: !useLibVlc, onPress: () => void importSubtitle() },
+            ...(useLibVlc && canFindSubtitleSidecar(validatedPlaybackUri) ? [{ key: "find", section: "External subtitles", title: "Find matching subtitle", onPress: () => void importSubtitle(true) }] : []),
             ...(useLibVlc ? [
               { key: "delay", section: "Synchronization", title: "Requested offset", value: `${subtitleDelayMs > 0 ? "+" : ""}${(subtitleDelayMs / 1000).toFixed(2)} s${subtitleDelayRejected ? " · Not accepted by decoder" : ""}`, disabled: true, onPress: () => undefined },
               { key: "earlier", section: "Synchronization", title: "Show earlier · −0.25 s", disabled: subtitleDelayMs <= -10000, onPress: () => adjustSubtitleDelay(subtitleDelayMs - 250) },
@@ -4219,7 +4301,7 @@ const displayedPosition = seekPreviewPosition ?? position;
         utilityRailExpanded={utilityRailExpanded}
         quickActionsExpanded={quickActionsExpanded}
         isLocked={isLocked}
-        backgroundPlay={settings.backgroundPlay}
+        backgroundPlay={backgroundPlay}
         volume={volume}
         brightness={brightnessLevel}
         onVolumeChange={handleSetVolume}
@@ -4252,18 +4334,18 @@ const displayedPosition = seekPreviewPosition ?? position;
         onToggleProperties={handleTogglePropertiesPanel}
         onToggleLockMode={handleToggleLockMode}
         onToggleNightMode={handleToggleNightMode}
-        onToggleBackgroundPlay={handleToggleBackgroundPlay}
+        onToggleBackgroundPlay={streamVideo ? undefined : handleToggleBackgroundPlay}
         onCycleOrientation={handleCycleOrientation}
-        onCycleDecoderMode={!isAudioMode && validatedPlaybackUri ? () => openTrackSheet("decoder") : undefined}
+        onCycleDecoderMode={!isAudioMode && !streamVideo && validatedPlaybackUri ? () => openTrackSheet("decoder") : undefined}
         onCycleVolumeBoost={handleCycleVolumeBoost}
         onCycleAudioTrack={validatedPlaybackUri ? () => openTrackSheet("audio") : undefined}
         capabilities={capabilities}
         onPictureInPicture={pipReady ? () => void pip.enter() : undefined}
-        pictureInPictureUnavailable={!pipAndroidAvailable ? "Requires Android 8 or later" : useLibVlc ? "Available with the Media3 engine" : !pipReady ? "Available once the video is ready" : undefined}
+        pictureInPictureUnavailable={streamVideo ? "Network streams play in the foreground" : !pipAndroidAvailable ? "Requires Android 8 or later" : useLibVlc ? "Available with the Media3 engine" : !pipReady ? "Available once the video is ready" : undefined}
         onOpenSubtitles={!capabilities.subtitles ? () => openTrackSheet("subtitles") : undefined}
-        onTrimAction={!isAudioMode ? handleOpenTrimPanel : undefined}
-        onConvertAudioAction={!isAudioMode ? handleOpenAudioConversion : undefined}
-        onScreenshot={handleScreenshot}
+        onTrimAction={!isAudioMode && !streamVideo ? handleOpenTrimPanel : undefined}
+        onConvertAudioAction={!isAudioMode && !streamVideo ? handleOpenAudioConversion : undefined}
+        onScreenshot={streamVideo ? undefined : handleScreenshot}
         trimLabel={video.isClip ? "Trim Again" : "Trim"}
         zoomLabel={zoomScale > 1 ? "Reset Zoom" : "Pinch Zoom"}
         onZoomAction={!isAudioMode ? handleZoomAction : undefined}

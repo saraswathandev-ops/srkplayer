@@ -319,8 +319,10 @@ export async function getFilteredMediaPage(options: MediaPageOptions) {
   await initDB();
   const where = ["isDeleted = 0"];
   const args: (string | number)[] = [];
-  const { filters, mediaType, query, sortMode } = options;
+  const { activity, filters, mediaType, query, sortMode } = options;
   if (mediaType) { where.push("mediaType = ?"); args.push(mediaType); }
+  if (activity === "favorites") where.push("isFavorite = 1");
+  if (activity === "recent" || activity === "mostPlayed") where.push("playCount > 0");
   if (query?.trim()) {
     const pattern = "%" + query.trim().replace(/[!%_]/g, ch => "!" + ch) + "%";
     where.push("(title LIKE ? ESCAPE '!' OR folder LIKE ? ESCAPE '!' OR artist LIKE ? ESCAPE '!' OR album LIKE ? ESCAPE '!')");
@@ -341,7 +343,11 @@ export async function getFilteredMediaPage(options: MediaPageOptions) {
   if (filters?.size === "large") where.push("size >= 1073741824");
   if (filters?.watched === "watched") where.push("COALESCE(playCount, 0) > 0");
   if (filters?.watched === "unwatched") where.push("COALESCE(playCount, 0) = 0");
-  const order = sortMode === "name" ? "title COLLATE NOCASE ASC, rowid DESC" : sortMode === "size" ? "size DESC, rowid DESC" : "dateAdded DESC, rowid DESC";
+  let order = "dateAdded DESC, rowid DESC";
+  if (sortMode === "name") order = "title COLLATE NOCASE ASC, rowid DESC";
+  if (sortMode === "size") order = "size DESC, rowid DESC";
+  if (activity === "recent") order = "watchedAt DESC, rowid DESC";
+  if (activity === "mostPlayed") order = "playCount DESC, title COLLATE NOCASE ASC, rowid DESC";
   const rows = await db.getAllAsync<VideoRow>(
     `SELECT * FROM Videos WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`,
     [...args, options.limit, options.offset]
@@ -378,19 +384,7 @@ export async function getAllVideos(): Promise<VideoItem[]> {
 }
 
 export async function getRecentVideosPaged(limit = 10, offset = 0) {
-  await initDB();
-  const rows = await db.getAllAsync<VideoRow>(
-    `SELECT
-       id, title, path, duration, thumbnail, thumbnailHash, folder,
-       lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
-     FROM Videos
-     WHERE isDeleted = 0 AND playCount > 0
-     ORDER BY watchedAt DESC, rowid DESC
-     LIMIT ? OFFSET ?`,
-    [limit, offset]
-  );
-  return rows.map(mapVideoRow);
+  return getFilteredMediaPage({ limit, offset, activity: "recent" });
 }
 
 export async function getContinueWatchingVideosPaged(limit = 10, offset = 0) {
@@ -412,19 +406,7 @@ export async function getContinueWatchingVideosPaged(limit = 10, offset = 0) {
 }
 
 export async function getFavoriteVideosPaged(limit = 20, offset = 0) {
-  await initDB();
-  const rows = await db.getAllAsync<VideoRow>(
-    `SELECT
-       id, title, path, duration, thumbnail, thumbnailHash, folder,
-       lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
-     FROM Videos
-     WHERE isDeleted = 0 AND isFavorite = 1
-     ORDER BY dateAdded DESC, rowid DESC
-     LIMIT ? OFFSET ?`,
-    [limit, offset]
-  );
-  return rows.map(mapVideoRow);
+  return getFilteredMediaPage({ limit, offset, activity: "favorites" });
 }
 
 export async function getVideoCount(mediaType?: MediaType): Promise<number> {
@@ -504,19 +486,7 @@ export async function searchStoredVideos(query: string, limit = 50, offset = 0, 
 }
 
 export async function getMostPlayedVideosPaged(limit = 20, offset = 0) {
-  await initDB();
-  const rows = await db.getAllAsync<VideoRow>(
-    `SELECT
-       id, title, path, duration, thumbnail, thumbnailHash, folder,
-       lastPlayed, lastPosition, playCount, isFavorite, size, dateAdded,
-       mimeType, artist, album, watchedAt, mediaType, isClip, clipStart, clipEnd, videoWidth, videoHeight
-     FROM Videos
-     WHERE isDeleted = 0 AND playCount > 0
-     ORDER BY playCount DESC, title COLLATE NOCASE ASC
-     LIMIT ? OFFSET ?`,
-    [limit, offset]
-  );
-  return rows.map(mapVideoRow);
+  return getFilteredMediaPage({ limit, offset, activity: "mostPlayed" });
 }
 
 export async function backfillMissingVideoThumbnails(limit = 100) {
