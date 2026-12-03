@@ -42,6 +42,12 @@
 - V2-08.5: artwork caching/deduplication, invalidation, embedded artwork limits; local LRC and online lookup device verification.
 - V2-01 through 08: all unverified UI/runtime acceptance remains pending.
 
+## V2-07.4 and V2-11.1 SQLite benchmark
+
+- [x] `f02d00f` adds a partial SQLite index that supports the existing media-type filter, descending date order and rowid tie-breaker. The query plan no longer uses a temporary sort for that path. Applying the index twice preserved results for both media types, deleted rows and duplicate timestamps.
+- [x] Compared in-memory SQLite 3.53.1 query timings on the Cloud host with 101 runs per case, 30 rows per page and synthetic data. Midpoint page p95 improved from 0.350 to 0.102 ms at 1,000 rows and from 2.734 to 0.241 ms at 10,000 rows. The 10,000-row no-match search p95 rose from 2.022 to 2.185 ms in the same run.
+- [ ] Measure on Android with real media. Scan time, first render, scroll frame time, peak memory, duration units and native search latency remain unverified.
+
 ## Release policy
 Do not interpret a commit as a passing test. Fix CI first; verify exact SHA rather than prior main success. Preserve main and use ordinary PR merge (no force push, no bypass), retain previous APK. If GitHub rejects merge or CI is failed/pending, report accurately. Direct ChatGPT workflows; no Codex/external model API. V3 smart player plan is separate and follows the release gate.
 
