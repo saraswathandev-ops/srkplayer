@@ -15,7 +15,7 @@
 | V2-11.4 | P0 | Release/merge | reconcile open PRs, successful exact-head CI, APK smoke test, explicit approval, retain rollback artifact |
 
 ## Carry-over gaps from partially completed phases
-- V2-09: `1052415` implements Android 8+ Media3 PiP with native play and pause controls and single-surface lifecycle guards. Physical verification, LibVLC PiP and a queue-aware Next action remain pending.
+- V2-09 includes Android 8+ Media3 PiP with native play and pause controls in `1052415` and LibVLC PiP entry and lifecycle in `e4b4187`. Physical verification, native LibVLC play and pause actions, and a queue-aware Next action remain pending.
 - V2-05: external subtitle sidecar discovery, font/position, Media3 support only where native capability verified.
 - V2-07.4: validate duration units, other formats, exact counts and large-library search latency; current legacy normalization heuristic can misclassify long items.
 - V2-07.5: background metadata extraction for unplayed videos; codec/container facts, dimensions on both engines; currently playback-derived.

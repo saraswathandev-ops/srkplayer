@@ -135,7 +135,10 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 - [x] `1052415` enables Android 8+ picture-in-picture on Media3 through the existing native video surface. Enter from player settings or a deliberate downward swipe in the center when zoom is at 1×. Entry retains the active video and suppresses the TrackPlayer background handoff.
 - [x] Reuse native Media3 play and pause actions. Track entry, return and dismissal, guard against duplicate requests, restore playback state, and pause on background dismissal.
 - [x] TypeScript, lint, web bundling and scripted lifecycle and swipe eligibility checks passed.
-- [ ] Validate native entry, playback position and audio ownership across Android devices. LibVLC picture-in-picture and a queue-aware Next action remain pending. APK workflow monitoring was skipped as requested.
+- [x] `e4b4187` enables Android 8+ LibVLC picture-in-picture through the same settings action and downward swipe. The existing native view keeps playback through the activity pause, supplies the video aspect ratio where supported, and releases its PiP listener on exit or teardown. The existing playback owner suppresses background audio handoff and automatic queue advance during PiP.
+- [x] TypeScript, lint, web and Android production bundling, and eight scripted playback checks passed for `e4b4187`, including native entry rejection handling and preserving a paused state on return.
+- [ ] Validate native entry, return, dismissal, playback position and audio ownership on physical Android for both engines. The local release APK build was blocked by HTTP 403 during BlurView and KotlinAudio dependency resolution. No ADB devices were attached. APK workflow monitoring was skipped as requested.
+- [ ] Add native LibVLC play and pause actions and a queue-aware Next action.
 
 ## V3-11 implementation checklist
 
