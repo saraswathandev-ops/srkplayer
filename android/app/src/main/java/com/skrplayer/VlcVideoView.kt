@@ -1,10 +1,17 @@
 package com.skrplayer
 
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
 import android.content.res.AssetFileDescriptor
+import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
+import android.util.Rational
 import android.widget.FrameLayout
 import android.util.Log
+import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.util.Consumer
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.WritableMap
@@ -42,6 +49,18 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
     private var sourceDescriptor: AssetFileDescriptor? = null
     private var playRequested = false
     private var hostPaused = false
+    private var pipActivity: MainActivity? = null
+    private var pipDismissedInBackground = false
+    private val pipModeListener = Consumer<PictureInPictureModeChangedInfo> { mode ->
+        if (mode.isInPictureInPictureMode) {
+            emit("pipStatus") { putBoolean("active", true) }
+        } else {
+            pipDismissedInBackground = hostPaused
+            clearPictureInPicture()
+            applyPlayback()
+            emit("pipStatus") { putBoolean("active", false) }
+        }
+    }
     private var disposed = false
     private var failed = false
     private var loaded = false
@@ -73,10 +92,55 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
     }
 
     override fun onDetachedFromWindow() {
+        clearPictureInPicture()
         playRequested = false
         player?.pause()
         super.onDetachedFromWindow()
     }
+
+    fun enterPictureInPicture() {
+        if (pipActivity != null) return
+        val activity = reactContext.currentActivity as? MainActivity
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || activity == null ||
+            !activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) ||
+            activity.isInPictureInPictureMode || disposed || !isAttachedToWindow ||
+            hostPaused || !loaded || failed || ended || player == null
+        ) {
+            emit("pipRejected")
+            return
+        }
+
+        val params = PictureInPictureParams.Builder()
+        val metadata = lastMetadata
+        if (metadata != null && metadata.width > 0 && metadata.height > 0) {
+            val ratio = metadata.width.toDouble() / metadata.height
+            if (ratio in (1.0 / 2.39)..2.39) {
+                params.setAspectRatio(Rational(metadata.width, metadata.height))
+            }
+        }
+        val bounds = Rect()
+        if (getGlobalVisibleRect(bounds) && !bounds.isEmpty) params.setSourceRectHint(bounds)
+
+        pipActivity = activity
+        activity.addOnPictureInPictureModeChangedListener(pipModeListener)
+        val entered = try {
+            activity.enterPictureInPictureMode(params.build())
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (!entered) {
+            clearPictureInPicture()
+            emit("pipRejected")
+        }
+    }
+
+    private fun clearPictureInPicture() {
+        pipActivity?.removeOnPictureInPictureModeChangedListener(pipModeListener)
+        pipActivity = null
+    }
+
+    private fun shouldPlay() = !paused &&
+        (pipActivity != null || !hostPaused || (backgroundPlay && !pipDismissedInBackground))
 
     fun applyPlayback() {
         if (disposed || !isAttachedToWindow) return
@@ -101,7 +165,7 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
             lastMetadata = null
         }
         if (failed) return
-        val shouldPlay = !paused && (!hostPaused || backgroundPlay)
+        val shouldPlay = shouldPlay()
         val uri = source ?: return
         val current = player ?: if (shouldPlay) open(uri) ?: return else return
         if (appliedRate != rate) {
@@ -188,7 +252,7 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
                 ended = false
                 appliedVolume = null
                 applyVolume(current)
-                if (!isAttachedToWindow || paused || (hostPaused && !backgroundPlay)) {
+                if (!isAttachedToWindow || !shouldPlay()) {
                     playRequested = false
                     current.pause()
                 }
@@ -217,7 +281,7 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
                 }
             }
             MediaPlayer.Event.EndReached -> {
-                if (repeat && isAttachedToWindow && !paused && (!hostPaused || backgroundPlay)) {
+                if (repeat && isAttachedToWindow && shouldPlay()) {
                     // Keep the requested state aligned with the repeat restart.
                     playRequested = true
                     current.stop()
@@ -396,12 +460,14 @@ internal class VlcVideoView(private val reactContext: ThemedReactContext) :
     fun dispose() {
         if (disposed) return
         disposed = true
+        clearPictureInPicture()
         reactContext.removeLifecycleEventListener(this)
         releasePlayer()
     }
 
     override fun onHostResume() {
         hostPaused = false
+        pipDismissedInBackground = false
         applyPlayback()
     }
 

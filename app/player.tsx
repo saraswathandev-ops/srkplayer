@@ -1438,15 +1438,18 @@ export default function PlayerScreen() {
   }, [resumePrompt]);
 
   const pipAndroidAvailable = Platform.OS === "android" && Number(Platform.Version) >= 26;
-  const pipReady = pipAndroidAvailable && !isAudioMode && !useLibVlc &&
+  const pipReady = pipAndroidAvailable && !isAudioMode &&
     pipReadySession === trackSheetSession && Boolean(validatedPlaybackUri) && !playbackStartupError;
   const pip = useVideoPictureInPicture({
     session: trackSheetSession,
     canEnter: pipReady && !isLocked && !backgroundHandoffRef.current?.active,
     playing: isPlaying,
     buffering: isBuffering,
+    playbackControlledByReact: useLibVlc,
     prepare: async () => {
       closeControlPanels();
+      autoPlayCountdownActiveRef.current = false;
+      setAutoPlayCountdown(null);
       await PlayerManager.playVideo();
     },
     enter: async () => {
@@ -2584,24 +2587,26 @@ export default function PlayerScreen() {
     setIsPlaying(false);
     lastSavedPosition.current = 0;
     if (settings.rememberPosition) void clearPlaybackProgress(videoId);
-    if (!autoAdvanceEnabled || AppState.currentState !== "active") return;
+    if (!autoAdvanceEnabled || AppState.currentState !== "active" ||
+        ownsPictureInPictureBackground(trackSheetSession)) return;
     const target = nextQueuedVideo(videoQueueRef.current, videoId, loopMode === "all", failedQueueIds.current);
     if (!target) return;
     autoPlayCountdownActiveRef.current = true;
     setAutoPlayCountdown(5);
-  }, [autoAdvanceEnabled, clearPlaybackProgress, loopMode, player, settings.rememberPosition, videoId]);
+  }, [autoAdvanceEnabled, clearPlaybackProgress, loopMode, ownsPictureInPictureBackground, player, settings.rememberPosition, trackSheetSession, videoId]);
 
   useEffect(() => {
     if (!playbackStartupError || !advancingQueue.current || !videoId) return;
     advancingQueue.current = false;
     failedQueueIds.current.add(videoId);
-    if (!autoAdvanceEnabled || AppState.currentState !== "active") return;
+    if (!autoAdvanceEnabled || AppState.currentState !== "active" ||
+        ownsPictureInPictureBackground(trackSheetSession)) return;
     const target = nextQueuedVideo(videoQueueRef.current, videoId, loopMode === "all", failedQueueIds.current);
     if (!target) return;
     showHud("seek", "Skipped an unavailable video", 0.1);
     autoPlayCountdownActiveRef.current = true;
     setAutoPlayCountdown(2);
-  }, [autoAdvanceEnabled, loopMode, playbackStartupError, showHud, videoId]);
+  }, [autoAdvanceEnabled, loopMode, ownsPictureInPictureBackground, playbackStartupError, showHud, trackSheetSession, videoId]);
 
   // Keep the stable ref in sync so the countdown effect can call this safely
   navigateToVideoRef.current = handleNavigateToVideo;
@@ -3320,6 +3325,9 @@ const displayedPosition = seekPreviewPosition ?? position;
               onPictureInPictureStatusChanged={({ isActive }) => {
                 if (isCurrentPlaybackSession()) pip.onStatus(isActive);
               }}
+              onPictureInPictureRejected={() => {
+                if (isCurrentPlaybackSession()) pip.onEntryRejected();
+              }}
               onPlaybackStateChanged={({ isPlaying: nativePlaying }) => {
                 if (isCurrentPlaybackSession()) pip.onPlaying(nativePlaying);
               }}
@@ -3330,7 +3338,7 @@ const displayedPosition = seekPreviewPosition ?? position;
               }}
               onReadyForDisplay={() => {
                 if (!isCurrentPlaybackSession()) return;
-                if (!useLibVlc) setPipReadySession(trackSheetSession);
+                setPipReadySession(trackSheetSession);
                 setIsBuffering(false);
               }}
               onProgress={(data) => {
@@ -3387,7 +3395,7 @@ const displayedPosition = seekPreviewPosition ?? position;
               }}
               onError={(error) => {
                 if (!isCurrentPlaybackSession()) return;
-                const recovery = recover();
+                const recovery = useLibVlc && ownsPictureInPictureBackground(trackSheetSession) ? "terminal" : recover();
                 if (recovery === "ignored") return;
                 L.error('playback error', { id: videoId, error });
                 if (recovery === "software" || recovery === "media3") {
@@ -4278,7 +4286,7 @@ const displayedPosition = seekPreviewPosition ?? position;
         onCycleAudioTrack={validatedPlaybackUri ? () => openTrackSheet("audio") : undefined}
         capabilities={capabilities}
         onPictureInPicture={pipReady ? () => void pip.enter() : undefined}
-        pictureInPictureUnavailable={!pipAndroidAvailable ? "Requires Android 8 or later" : useLibVlc ? "Available with the Media3 engine" : !pipReady ? "Available once the video is ready" : undefined}
+        pictureInPictureUnavailable={!pipAndroidAvailable ? "Requires Android 8 or later" : !pipReady ? "Available once the video is ready" : undefined}
         onOpenSubtitles={!capabilities.subtitles ? () => openTrackSheet("subtitles") : undefined}
         onTrimAction={!isAudioMode ? handleOpenTrimPanel : undefined}
         onConvertAudioAction={!isAudioMode ? handleOpenAudioConversion : undefined}

@@ -26,8 +26,9 @@ type Metadata = {
 };
 type VlcEvent =
   | ({ type: "load" | "metadata" | "tracks" } & Metadata)
-  | { type: "loadStart" | "end" | "error" | "subtitleError" | "subtitleDelayError" | "audioDelayError" }
+  | { type: "loadStart" | "end" | "error" | "subtitleError" | "subtitleDelayError" | "audioDelayError" | "pipRejected" }
   | { type: "buffer"; buffering: boolean }
+  | { type: "pipStatus"; active: boolean }
   | { type: "progress"; positionMs: number; durationMs: number };
 
 type NativeProps = ViewProps & {
@@ -67,10 +68,11 @@ type VideoSurfaceProps = ReactVideoProps & {
   onSubtitleError?: () => void;
   onSubtitleTracks?: (tracks: SubtitleTrack[]) => void;
   onChapters?: (chapters: VideoChapter[]) => void;
+  onPictureInPictureRejected?: () => void;
 };
 
 const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function VideoSurface(
-  { engine, sessionId, softwareDecoding, subtitleTrack, subtitleFile, subtitleDelayMs, audioDelayMs, onAudioDelayError, onSubtitleDelayError, onSubtitleTracks, onSubtitleError, onChapters, ...props },
+  { engine, sessionId, softwareDecoding, subtitleTrack, subtitleFile, subtitleDelayMs, audioDelayMs, onAudioDelayError, onSubtitleDelayError, onSubtitleTracks, onSubtitleError, onChapters, onPictureInPictureRejected, ...props },
   ref
 ) {
   const vlcRef = useRef<React.ElementRef<NonNullable<typeof NativeVlc>>>(null);
@@ -80,10 +82,17 @@ const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function Vid
   const useVlc = engine === "libvlc" && NativeVlc !== null;
 
   useImperativeHandle(ref, () => useVlc
-    ? createVlcCommands(milliseconds => {
-        const tag = findNodeHandle(vlcRef.current);
-        if (tag !== null) UIManager.dispatchViewManagerCommand(tag, "seek", [milliseconds]);
-      })
+    ? {
+        ...createVlcCommands(milliseconds => {
+          const tag = findNodeHandle(vlcRef.current);
+          if (tag !== null) UIManager.dispatchViewManagerCommand(tag, "seek", [milliseconds]);
+        }),
+        enterPictureInPicture: async () => {
+          const tag = findNodeHandle(vlcRef.current);
+          if (tag === null) throw new Error("Video surface unavailable");
+          UIManager.dispatchViewManagerCommand(tag, "enterPictureInPicture", []);
+        },
+      }
     : {
         ...createPlaybackCommands(seconds => { media3Ref.current?.seek(seconds); }),
         enterPictureInPicture: async () => {
@@ -127,6 +136,12 @@ const VideoSurface = forwardRef<VideoSurfaceRef, VideoSurfaceProps>(function Vid
         break;
       case "buffer":
         props.onBuffer?.({ isBuffering: event.buffering });
+        break;
+      case "pipStatus":
+        props.onPictureInPictureStatusChanged?.({ isActive: event.active });
+        break;
+      case "pipRejected":
+        onPictureInPictureRejected?.();
         break;
       case "progress":
         props.onProgress?.({

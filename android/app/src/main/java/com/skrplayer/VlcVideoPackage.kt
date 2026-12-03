@@ -67,14 +67,20 @@ internal class VlcVideoManager : SimpleViewManager<VlcVideoView>() {
         view.applyPlayback()
     }
 
-    override fun getCommandsMap() = mapOf("seek" to 1)
+    override fun getCommandsMap() = mapOf("seek" to 1, "enterPictureInPicture" to 2)
 
     override fun receiveCommand(view: VlcVideoView, commandId: String, args: ReadableArray?) {
-        if (commandId == "seek" && args != null) view.seek(args.getDouble(0).toLong())
+        when (commandId) {
+            "seek" -> if (args != null) view.seek(args.getDouble(0).toLong())
+            "enterPictureInPicture" -> view.enterPictureInPicture()
+        }
     }
 
     override fun receiveCommand(view: VlcVideoView, commandId: Int, args: ReadableArray?) {
-        if (commandId == 1) receiveCommand(view, "seek", args)
+        when (commandId) {
+            1 -> receiveCommand(view, "seek", args)
+            2 -> receiveCommand(view, "enterPictureInPicture", args)
+        }
     }
 
     override fun getExportedCustomDirectEventTypeConstants(): Map<String, Any> =
