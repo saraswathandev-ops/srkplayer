@@ -158,5 +158,6 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 | 10,000 items, wraparound | 68.06 / 246.04 | 39.68 / 80.09 |
 
 - [x] Verified rollback APK from `f7bdc41` with a ZIP integrity check and SHA-256 `f51e87f529161c20de0141a703e52c28f0cae3d7e35cec8ce759a77f5839bc8f`.
+- [ ] Build the release APK. Local Gradle `assembleRelease` reached native dependency resolution and was blocked by HTTP 403 from JitPack and Sonatype while loading the pinned BlurView 2.0.4 and KotlinAudio 2.1.0 dependencies. GitHub Actions monitoring was skipped as requested.
 - [ ] Install the release APK and verify playback on low-memory and midrange Android devices. No ADB devices were attached. Cover 480p, 1080p and 4K MP4 and MKV on Media3 and LibVLC where supported, plus rotation, locking, interruptions, TalkBack, PiP, rapid track and queue changes, malformed media and inaccessible URIs.
 - [ ] Record device, codec and engine for p50/p95 gesture HUD and local seek timings. Verify HUD p95 ≤100 ms, local seek p95 ≤500 ms for supported 1080p files, a 16.7 ms frame budget at 60 Hz, and no sustained memory growth over 30 minutes. Keep the release gate open until the device matrix passes.
