@@ -45,7 +45,8 @@ import { usePlaybackSessionGuard } from "@/features/playback/hooks/usePlaybackSe
 import { usePlaybackControls } from "@/features/playback/hooks/usePlaybackControls";
 import { usePlaybackTaps, type PlaybackTapZone } from "@/features/playback/hooks/usePlaybackTaps";
 import { useVideoPictureInPicture } from "@/features/playback/hooks/useVideoPictureInPicture";
-import { getVideoFrame, RESET_VIDEO_ZOOM, type VideoFitMode, type VideoZoomTransform } from "@/features/playback/videoZoom";
+import { boundVideoZoom, getVideoFrame, RESET_VIDEO_ZOOM, type VideoFitMode, type VideoZoomTransform } from "@/features/playback/videoZoom";
+import { getGestureSeekInterval } from "@/features/playback/gesturePreferences";
 import { usePlaybackRecovery } from "@/features/playback/hooks/usePlaybackRecovery";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import TrackPlayer, { Capability, Event, State } from "react-native-track-player";
@@ -1486,15 +1487,18 @@ export default function PlayerScreen() {
   }, [resumePrompt]);
 
   const pipAndroidAvailable = Platform.OS === "android" && Number(Platform.Version) >= 26;
-  const pipReady = pipAndroidAvailable && !isAudioMode && !streamVideo && !useLibVlc &&
+  const pipReady = pipAndroidAvailable && !isAudioMode && !streamVideo &&
     pipReadySession === trackSheetSession && Boolean(validatedPlaybackUri) && !playbackStartupError;
   const pip = useVideoPictureInPicture({
     session: trackSheetSession,
     canEnter: pipReady && !isLocked && !backgroundHandoffRef.current?.active,
     playing: isPlaying,
     buffering: isBuffering,
+    playbackControlledByReact: useLibVlc,
     prepare: async () => {
       closeControlPanels();
+      autoPlayCountdownActiveRef.current = false;
+      setAutoPlayCountdown(null);
       await PlayerManager.playVideo();
     },
     enter: async () => {
@@ -1986,11 +1990,11 @@ export default function PlayerScreen() {
 
   // Each completed double-tap is a fixed 10-second seek.
   // Repeated double-taps do not accumulate into larger jumps.
-  const preferredTapInterval = settings.doubleTapSeek;
-  const tapInterval = [5, 10, 15, 30].includes(preferredTapInterval) ? preferredTapInterval : 10;
+  const tapInterval = getGestureSeekInterval(settings.doubleTapSeek);
   const { tap, cancelTaps } = usePlaybackTaps({
     session: trackSheetSession,
-    enabled: !isLocked && !timelineScrubbing,
+    enabled: !isLocked && !timelineScrubbing && !screenReaderEnabled,
+    doubleTapEnabled: settings.doubleTapSeekEnabled,
     position: seekPreviewPosition ?? position,
     duration,
     interval: tapInterval,
@@ -2153,8 +2157,18 @@ export default function PlayerScreen() {
       return;
     }
 
-    showHud("zoom", "Pinch with two fingers to zoom", 0.12);
-  }, [resetZoom, showHud]);
+    updateZoomTransform({ scale: 2, x: 0, y: 0 });
+    setZoomScale(2);
+    showHud("zoom", "Zoom 2×", 0.5);
+  }, [resetZoom, showHud, updateZoomTransform]);
+
+  const handlePanZoom = (x: number, y: number) => {
+    const current = zoomTransformRef.current;
+    if (current.scale <= 1 || isLocked) return;
+    updateZoomTransform(boundVideoZoom({
+      scale: current.scale, x: current.x + x * 48, y: current.y + y * 48,
+    }, { width: effectiveViewportWidth, height: effectiveViewportHeight }, videoFrame));
+  };
 
   const handleToggleUtilityRail = useCallback(() => {
     if (isLocked) return;
@@ -2623,24 +2637,26 @@ export default function PlayerScreen() {
     setIsPlaying(false);
     lastSavedPosition.current = 0;
     if (rememberPosition) void clearPlaybackProgress(videoId);
-    if (!autoAdvanceEnabled || AppState.currentState !== "active") return;
+    if (!autoAdvanceEnabled || AppState.currentState !== "active" ||
+        ownsPictureInPictureBackground(trackSheetSession)) return;
     const target = nextQueuedVideo(videoQueueRef.current, videoId, loopMode === "all", failedQueueIds.current);
     if (!target) return;
     autoPlayCountdownActiveRef.current = true;
     setAutoPlayCountdown(5);
-  }, [autoAdvanceEnabled, clearPlaybackProgress, loopMode, player, rememberPosition, videoId]);
+  }, [autoAdvanceEnabled, clearPlaybackProgress, loopMode, ownsPictureInPictureBackground, player, rememberPosition, trackSheetSession, videoId]);
 
   useEffect(() => {
     if (!playbackStartupError || !advancingQueue.current || !videoId) return;
     advancingQueue.current = false;
     failedQueueIds.current.add(videoId);
-    if (!autoAdvanceEnabled || AppState.currentState !== "active") return;
+    if (!autoAdvanceEnabled || AppState.currentState !== "active" ||
+        ownsPictureInPictureBackground(trackSheetSession)) return;
     const target = nextQueuedVideo(videoQueueRef.current, videoId, loopMode === "all", failedQueueIds.current);
     if (!target) return;
     showHud("seek", "Skipped an unavailable video", 0.1);
     autoPlayCountdownActiveRef.current = true;
     setAutoPlayCountdown(2);
-  }, [autoAdvanceEnabled, loopMode, playbackStartupError, showHud, videoId]);
+  }, [autoAdvanceEnabled, loopMode, ownsPictureInPictureBackground, playbackStartupError, showHud, trackSheetSession, videoId]);
 
   // Keep the stable ref in sync so the countdown effect can call this safely
   navigateToVideoRef.current = handleNavigateToVideo;
@@ -3009,7 +3025,7 @@ export default function PlayerScreen() {
 
   const playerGesture = usePlayerGestures({
     sessionKey: JSON.stringify([trackSheetSession, contentFitMode, forcedAspectRatio]),
-    enabled: !timelineScrubbing && !pip.engaged,
+    enabled: !timelineScrubbing && !pip.engaged && !screenReaderEnabled,
     locked: isLocked,
     isAudioMode,
     viewportWidth: effectiveViewportWidth,
@@ -3027,6 +3043,11 @@ export default function PlayerScreen() {
       swipeBrightness: settings.swipeBrightness,
       swipeVolume: settings.swipeVolume,
       swipeSeek: settings.swipeSeek ?? true,
+      swipeLeftAction: settings.swipeLeftAction,
+      swipeRightAction: settings.swipeRightAction,
+      swipeHorizontalAction: settings.swipeHorizontalAction,
+      pinchZoomEnabled: settings.pinchZoomEnabled,
+      holdSpeedEnabled: settings.holdSpeedEnabled,
       swipeBrightnessSensitivity: settings.swipeBrightnessSensitivity ?? 1,
       swipeVolumeSensitivity: settings.swipeVolumeSensitivity ?? 1,
       swipeSeekSensitivity: settings.swipeSeekSensitivity ?? 1,
@@ -3048,8 +3069,9 @@ export default function PlayerScreen() {
     getZoomTransform: () => zoomTransformRef.current,
     onZoomChange: updateZoomTransform,
     onZoomEnd: () => setZoomScale(zoomTransformRef.current.scale),
-    onMinimize: pipReady ? () => void pip.enter() : undefined,
+    onMinimize: pipReady && settings.swipeToMinimizeEnabled !== false ? () => void pip.enter() : undefined,
     onModeChange: (mode) => {
+      gestureRef.current.mode = mode === "minimize" ? null : mode;
       if (gestureBarHideRef.current) {
         clearTimeout(gestureBarHideRef.current);
         gestureBarHideRef.current = null;
@@ -3352,6 +3374,9 @@ const displayedPosition = seekPreviewPosition ?? position;
               onPictureInPictureStatusChanged={({ isActive }) => {
                 if (isCurrentPlaybackSession()) pip.onStatus(isActive);
               }}
+              onPictureInPictureRejected={() => {
+                if (isCurrentPlaybackSession()) pip.onEntryRejected();
+              }}
               onPlaybackStateChanged={({ isPlaying: nativePlaying }) => {
                 if (isCurrentPlaybackSession()) pip.onPlaying(nativePlaying);
               }}
@@ -3362,7 +3387,7 @@ const displayedPosition = seekPreviewPosition ?? position;
               }}
               onReadyForDisplay={() => {
                 if (!isCurrentPlaybackSession()) return;
-                if (!useLibVlc) setPipReadySession(trackSheetSession);
+                setPipReadySession(trackSheetSession);
                 setIsBuffering(false);
               }}
               onProgress={(data) => {
@@ -3423,7 +3448,7 @@ const displayedPosition = seekPreviewPosition ?? position;
                   failStream("The stream could not be played. Check the link and connection, then try again.");
                   return;
                 }
-                const recovery = recover();
+                const recovery = useLibVlc && ownsPictureInPictureBackground(trackSheetSession) ? "terminal" : recover();
                 if (recovery === "ignored") return;
                 if (settings.playbackDiagnostics) {
                   const outcome = recovery === "software" ? "retry-software" :
@@ -4295,6 +4320,8 @@ const displayedPosition = seekPreviewPosition ?? position;
         mediaType={mediaType}
         isPlaying={isPlaying}
         duration={duration}
+        seekInterval={tapInterval}
+        screenReaderEnabled={screenReaderEnabled}
         position={position}
         speed={speed}
         contentFitMode={contentFitMode}
@@ -4341,14 +4368,15 @@ const displayedPosition = seekPreviewPosition ?? position;
         onCycleAudioTrack={validatedPlaybackUri ? () => openTrackSheet("audio") : undefined}
         capabilities={capabilities}
         onPictureInPicture={pipReady ? () => void pip.enter() : undefined}
-        pictureInPictureUnavailable={streamVideo ? "Network streams play in the foreground" : !pipAndroidAvailable ? "Requires Android 8 or later" : useLibVlc ? "Available with the Media3 engine" : !pipReady ? "Available once the video is ready" : undefined}
+        pictureInPictureUnavailable={streamVideo ? "Network streams play in the foreground" : !pipAndroidAvailable ? "Requires Android 8 or later" : !pipReady ? "Available once the video is ready" : undefined}
         onOpenSubtitles={!capabilities.subtitles ? () => openTrackSheet("subtitles") : undefined}
         onTrimAction={!isAudioMode && !streamVideo ? handleOpenTrimPanel : undefined}
         onConvertAudioAction={!isAudioMode && !streamVideo ? handleOpenAudioConversion : undefined}
         onScreenshot={streamVideo ? undefined : handleScreenshot}
         trimLabel={video.isClip ? "Trim Again" : "Trim"}
-        zoomLabel={zoomScale > 1 ? "Reset Zoom" : "Pinch Zoom"}
+        zoomLabel={zoomScale > 1 ? "Reset zoom" : "Zoom to 2×"}
         onZoomAction={!isAudioMode ? handleZoomAction : undefined}
+        onPanZoom={!isAudioMode && zoomScale > 1 ? handlePanZoom : undefined}
         onClose={handleClose}
         onPrev={previousVideo ? handlePrev : undefined}
         onNext={nextVideo || (loopMode === "all" && videoQueue.length > 1) ? handleNext : undefined}

@@ -25,7 +25,6 @@ import type { VideoChapter } from "@/components/player/VideoSurface";
 import type { PlaybackCapabilities } from "@/features/playback/playbackSettings";
 
 const LOCK_HOLD_UNLOCK_MS = 1000;
-const TIMELINE_SEEK_STEP_SECONDS = 10;
 const PLAYER_ACCENT = ui.player.accent;
 
 const PLAYER_UI = { spacing: ui.space, controls: { touch: ui.touch, utility: ui.touch, play: 56, skip: ui.touch }, timeline: { track: 4, thumb: 14, touch: ui.touch } };
@@ -36,6 +35,8 @@ type Props = {
   mediaType: "video" | "audio";
   isPlaying: boolean;
   duration: number;
+  seekInterval: number;
+  screenReaderEnabled: boolean;
   position: number;
   speed: number;
   isMuted: boolean;
@@ -96,6 +97,7 @@ type Props = {
   trimLabel?: string;
   zoomLabel?: string;
   onZoomAction?: () => void;
+  onPanZoom?: (x: number, y: number) => void;
   onClose: () => void;
   onNext?: () => void;
   onPrev?: () => void;
@@ -109,6 +111,8 @@ export function VideoPlayerControls({
   mediaType,
   isPlaying,
   duration,
+  seekInterval,
+  screenReaderEnabled,
   position,
   speed,
   isMuted,
@@ -164,6 +168,7 @@ export function VideoPlayerControls({
   trimLabel,
   zoomLabel,
   onZoomAction,
+  onPanZoom,
   onClose,
   onNext,
   onPrev,
@@ -178,7 +183,7 @@ export function VideoPlayerControls({
   const [unlockHoldProgress, setUnlockHoldProgress] = useState(0);
   const [aspectPickerVisible, setAspectPickerVisible] = useState(false);
   const [fineSeek, setFineSeek] = useState(false);
-  const seekStep = fineSeek ? 1 : TIMELINE_SEEK_STEP_SECONDS;
+  const seekStep = fineSeek ? 1 : seekInterval;
   const isAudioMode = mediaType === "audio";
   const unlockHoldTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unlockHoldInterval = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -257,7 +262,7 @@ export function VideoPlayerControls({
       if (ratio !== null) onSeek(ratio * safeDuration);
     };
     const pan = Gesture.Pan()
-      .enabled(timelineEnabled)
+      .enabled(timelineEnabled && !screenReaderEnabled)
       .maxPointers(1)
       .activeOffsetX([-5, 5])
       .failOffsetY([-10, 10])
@@ -275,14 +280,14 @@ export function VideoPlayerControls({
       })
       .onFinalize(finishScrubbing);
     const tap = Gesture.Tap()
-      .enabled(timelineEnabled)
+      .enabled(timelineEnabled && !screenReaderEnabled)
       .maxDistance(5)
       .runOnJS(true)
       .onEnd(({ x }, success) => {
         if (success) commitSeek(x);
       });
     return Gesture.Exclusive(pan, tap);
-  }, [finishScrubbing, onScrubbingChange, onSeek, progressAtX, safeDuration, timelineEnabled]);
+  }, [finishScrubbing, onScrubbingChange, onSeek, progressAtX, safeDuration, screenReaderEnabled, timelineEnabled]);
 
   const loopIcon = loopMode === "none" ? "repeat-off" : loopMode === "one" ? "repeat-once" : "repeat";
   const loopLabel = loopMode === "none" ? "Off" : loopMode === "one" ? "Repeat one" : "Repeat all";
@@ -315,7 +320,7 @@ export function VideoPlayerControls({
   const bottomBarGesture = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(!isLocked)
+        .enabled(!isLocked && !screenReaderEnabled)
         .runOnJS(true)
         .activeOffsetY([-18, 18])
         .failOffsetX([-24, 24])
@@ -325,7 +330,7 @@ export function VideoPlayerControls({
             onToggleUtilityRail();
           }
         }),
-    [isLocked, onToggleUtilityRail]
+    [isLocked, onToggleUtilityRail, screenReaderEnabled]
   );
 
   const triggerAction = useCallback((action?: () => void) => {
@@ -371,7 +376,7 @@ export function VideoPlayerControls({
       active: loopMode !== "none",
     });
     add("Playback", {
-      key: "seek-step", title: "Seek step", value: fineSeek ? "Fine · 1 second" : "Quick · 10 seconds",
+      key: "seek-step", title: "Seek step", value: fineSeek ? "Fine · 1 second" : `Quick · ${seekInterval} seconds`,
       onPress: () => setFineSeek(current => !current), active: fineSeek,
     });
     if (!isAudioMode) add("Playback", {
@@ -405,6 +410,24 @@ export function VideoPlayerControls({
       onPress: () => triggerAction(onToggleMute),
       active: isMuted,
     });
+    if (onVolumeChange && volume !== undefined) {
+      for (const delta of [-0.1, 0.1]) {
+        add("Audio & subtitles", {
+          key: `volume-${delta}`, title: delta < 0 ? "Decrease volume" : "Increase volume",
+          value: `${Math.round(volume * 100)}%`, disabled: delta < 0 ? volume <= 0 : volume >= 1,
+          onPress: () => onVolumeChange(Math.max(0, Math.min(1, volume + delta))),
+        });
+      }
+    }
+    if (!isAudioMode && onBrightnessChange && brightness !== undefined) {
+      for (const delta of [-0.1, 0.1]) {
+        add("Display", {
+          key: `brightness-${delta}`, title: delta < 0 ? "Decrease brightness" : "Increase brightness",
+          value: `${Math.round(brightness * 100)}%`, disabled: delta < 0 ? brightness <= 0 : brightness >= 1,
+          onPress: () => onBrightnessChange(Math.max(0, Math.min(1, brightness + delta))),
+        });
+      }
+    }
     add("Display", {
       key: "night",
       title: "Night mode",
@@ -513,6 +536,14 @@ export function VideoPlayerControls({
         onPress: () => triggerAction(onZoomAction!),
       });
     }
+    if (onPanZoom) {
+      for (const [direction, x, y] of [["left", -1, 0], ["right", 1, 0], ["up", 0, -1], ["down", 0, 1]] as const) {
+        add("Display", {
+          key: `zoom-pan-${direction}`, title: `Move zoomed video ${direction}`,
+          onPress: () => onPanZoom(x, y),
+        });
+      }
+    }
     if (onToggleBackgroundPlay) {
       add("Playback", {
         key: "background",
@@ -548,6 +579,7 @@ export function VideoPlayerControls({
     loopLabel, loopMode, nightMode, orientationLabel, sleepTimerRemaining, speed, trimLabel, volumeBoost,
     zoomLabel, onConvertAudioAction, onCycleAudioTrack, onCycleDecoderMode, onCycleOrientation,
     onCycleVolumeBoost, onOpenSleepTimer, onOpenSubtitles, onPictureInPicture, onScreenshot, onSetAspectRatio, pictureInPictureUnavailable,
+    brightness, onBrightnessChange, onPanZoom, onVolumeChange, seekInterval, volume,
     onSpeedChange, onToggleBackgroundPlay, onToggleContentFit, onToggleLoop, onToggleMute, onToggleNightMode,
     onToggleProperties, onToggleQuickActions, onTrimAction, onZoomAction, triggerAction,
   ]);
@@ -791,7 +823,7 @@ export function VideoPlayerControls({
             <Pressable accessibilityRole="button" accessibilityLabel={`Rewind ${seekStep} seconds`}
               onPress={() => triggerAction(() => seekBy(-seekStep))}
               style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed]}>
-              <MaterialCommunityIcons name={fineSeek ? "rewind" : "rewind-10"} size={25} color="#fff" />
+              <MaterialCommunityIcons name={seekStep === 10 ? "rewind-10" : "rewind"} size={25} color="#fff" />
             </Pressable>
           ) : null}
           <Pressable
@@ -812,7 +844,7 @@ export function VideoPlayerControls({
             <Pressable accessibilityRole="button" accessibilityLabel={`Forward ${seekStep} seconds`}
               onPress={() => triggerAction(() => seekBy(seekStep))}
               style={({ pressed }) => [styles.centerSkipBtn, pressed && styles.centerSkipBtnPressed]}>
-              <MaterialCommunityIcons name={fineSeek ? "fast-forward" : "fast-forward-10"} size={25} color="#fff" />
+              <MaterialCommunityIcons name={seekStep === 10 ? "fast-forward-10" : "fast-forward"} size={25} color="#fff" />
             </Pressable>
           ) : null}
           {onNext ? <Pressable

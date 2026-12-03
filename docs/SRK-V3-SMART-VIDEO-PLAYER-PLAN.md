@@ -135,5 +135,32 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 - [x] `1052415` enables Android 8+ picture-in-picture on Media3 through the existing native video surface. Enter from player settings or a deliberate downward swipe in the center when zoom is at 1×. Entry retains the active video and suppresses the TrackPlayer background handoff.
 - [x] Reuse native Media3 play and pause actions. Track entry, return and dismissal, guard against duplicate requests, restore playback state, and pause on background dismissal.
 - [x] TypeScript, lint, web bundling and scripted lifecycle and swipe eligibility checks passed.
-- [ ] Validate native entry, playback position and audio ownership across Android devices. LibVLC picture-in-picture and a queue-aware Next action remain pending. APK workflow monitoring was skipped as requested.
-- [ ] V3-11 through V3-12 remain pending.
+- [x] `e4b4187` enables Android 8+ LibVLC picture-in-picture through the same settings action and downward swipe. The existing native view keeps playback through the activity pause, supplies the video aspect ratio where supported, and releases its PiP listener on exit or teardown. The existing playback owner suppresses background audio handoff and automatic queue advance during PiP.
+- [x] TypeScript, lint, web and Android production bundling, and eight scripted playback checks passed for `e4b4187`, including native entry rejection handling and preserving a paused state on return.
+- [ ] Validate native entry, return, dismissal, playback position and audio ownership on physical Android for both engines. The local release APK build was blocked by HTTP 403 during BlurView and KotlinAudio dependency resolution. No ADB devices were attached. APK workflow monitoring was skipped as requested.
+- [ ] Add native LibVLC play and pause actions and a queue-aware Next action.
+
+## V3-11 implementation checklist
+
+- [x] `c70d7da` applies the configured left, right and horizontal swipe actions, sensitivity and vertical inversion. Playback Gestures settings now include independent gesture toggles, a 5/10/15/30-second seek interval and a gesture-only reset.
+- [x] Quick seek and timeline accessibility actions share the configured interval. The player keeps explicit controls for volume, brightness, zoom and panning, speed, PiP, queue and unlock. Surface gestures yield to TalkBack.
+- [x] TypeScript, lint, web bundling and scripted gesture checks passed for remapping, inversion, sensitivity bounds, cancellation and disabled shortcuts.
+- [ ] Verify gesture and TalkBack interactions on physical Android. APK workflow monitoring was skipped as requested.
+
+## V3-12 implementation checklist
+
+- [x] `47bc999` scans the upcoming queue directly, avoiding temporary arrays and spread argument limits. Seven scripted regressions cover seek conversion, stale sessions, rapid edge taps, zoom bounds, preview cache and cleanup, queue privacy and failure handling, and picture-in-picture ownership and dismissal.
+- [x] `node test/v3-playback-regressions.test.cjs`, TypeScript, lint, Vite production build and Android Metro production bundle passed.
+- [x] Measured desktop queue lookup against `7637aa2` with Node 24 and synthetic queues. Each result reports p50/p95 in microseconds per lookup after warmup. Device playback timings remain open.
+
+| Queue lookup | Baseline p50/p95 (µs) | Updated p50/p95 (µs) |
+| --- | --- | --- |
+| 1,000 items, middle | 4.40 / 6.86 | 4.02 / 5.03 |
+| 1,000 items, wraparound | 10.84 / 16.16 | 8.14 / 14.91 |
+| 10,000 items, middle | 25.25 / 47.47 | 19.22 / 38.76 |
+| 10,000 items, wraparound | 68.06 / 246.04 | 39.68 / 80.09 |
+
+- [x] Verified rollback APK from `f7bdc41` with a ZIP integrity check and SHA-256 `f51e87f529161c20de0141a703e52c28f0cae3d7e35cec8ce759a77f5839bc8f`.
+- [ ] Build the release APK. Local Gradle `assembleRelease` reached native dependency resolution and was blocked by HTTP 403 from JitPack and Sonatype while loading the pinned BlurView 2.0.4 and KotlinAudio 2.1.0 dependencies. GitHub Actions monitoring was skipped as requested.
+- [ ] Install the release APK and verify playback on low-memory and midrange Android devices. No ADB devices were attached. Cover 480p, 1080p and 4K MP4 and MKV on Media3 and LibVLC where supported, plus rotation, locking, interruptions, TalkBack, PiP, rapid track and queue changes, malformed media and inaccessible URIs.
+- [ ] Record device, codec and engine for p50/p95 gesture HUD and local seek timings. Verify HUD p95 ≤100 ms, local seek p95 ≤500 ms for supported 1080p files, a 16.7 ms frame budget at 60 Hz, and no sustained memory growth over 30 minutes. Keep the release gate open until the device matrix passes.

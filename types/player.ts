@@ -145,6 +145,10 @@ export type PlayerSettings = {
   playbackDiagnostics: boolean;
   rememberPosition: boolean;
   doubleTapSeek: number;
+  doubleTapSeekEnabled?: boolean;
+  pinchZoomEnabled?: boolean;
+  holdSpeedEnabled?: boolean;
+  swipeToMinimizeEnabled?: boolean;
   swipeVolume: boolean;
   swipeBrightness: boolean;
   swipeSeek: boolean;

@@ -6,6 +6,7 @@ type Options = {
   canEnter: boolean;
   playing: boolean;
   buffering: boolean;
+  playbackControlledByReact?: boolean;
   prepare: () => Promise<void>;
   enter: () => Promise<void>;
   onRestore: (playing: boolean) => void;
@@ -52,7 +53,8 @@ export function useVideoPictureInPicture(options: Options) {
     } else if (unavailable) {
       latest.current.onUnavailable();
     } else {
-      latest.current.onRestore(current.buffering ? latest.current.playing : current.playing);
+      const { playbackControlledByReact, playing, onRestore } = latest.current;
+      onRestore(playbackControlledByReact || current.buffering ? playing : current.playing);
     }
   }, [clearTimer]);
 
@@ -91,6 +93,11 @@ export function useVideoPictureInPicture(options: Options) {
     }
   }, [clearTimer, finish]);
 
+  const onEntryRejected = useCallback(() => {
+    const current = attempt.current;
+    if (current?.phase === "entering") finish(current, true);
+  }, [finish]);
+
   const onBuffering = useCallback((buffering: boolean) => {
     if (attempt.current) attempt.current.buffering = buffering;
   }, []);
@@ -102,5 +109,5 @@ export function useVideoPictureInPicture(options: Options) {
 
   const ownsBackground = useCallback((session: string) => attempt.current?.session === session, []);
 
-  return { engaged, enter, onStatus, onBuffering, onPlaying, ownsBackground };
+  return { engaged, enter, onStatus, onEntryRejected, onBuffering, onPlaying, ownsBackground };
 }

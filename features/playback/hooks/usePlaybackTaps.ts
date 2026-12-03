@@ -6,6 +6,7 @@ export type PlaybackTapZone = "left" | "center" | "right";
 type Options = {
   session: string;
   enabled: boolean;
+  doubleTapEnabled?: boolean;
   position: number;
   duration: number;
   interval: number;
@@ -33,7 +34,7 @@ export function usePlaybackTaps(options: Options) {
     burst.current = null;
   }, []);
 
-  useLayoutEffect(() => cancelTaps, [cancelTaps, options.enabled, options.session]);
+  useLayoutEffect(() => cancelTaps, [cancelTaps, options.doubleTapEnabled, options.enabled, options.interval, options.session]);
   useLayoutEffect(() => {
     const subscription = AppState.addEventListener("change", state => {
       if (state !== "active") cancelTaps();
@@ -44,6 +45,11 @@ export function usePlaybackTaps(options: Options) {
   const tap = useCallback((zone: PlaybackTapZone) => {
     const current = latest.current;
     if (!current.enabled) return;
+    if (current.doubleTapEnabled === false) {
+      cancelTaps();
+      current.onToggleControls();
+      return;
+    }
 
     const previous = burst.current;
     cancelTaps();
