@@ -143,4 +143,20 @@ Use one scoped branch/PR per phase after V2 release gate, direct ChatGPT GitHub/
 - [x] Quick seek and timeline accessibility actions share the configured interval. The player keeps explicit controls for volume, brightness, zoom and panning, speed, PiP, queue and unlock. Surface gestures yield to TalkBack.
 - [x] TypeScript, lint, web bundling and scripted gesture checks passed for remapping, inversion, sensitivity bounds, cancellation and disabled shortcuts.
 - [ ] Verify gesture and TalkBack interactions on physical Android. APK workflow monitoring was skipped as requested.
-- [ ] V3-12 remains pending.
+
+## V3-12 implementation checklist
+
+- [x] `47bc999` scans the upcoming queue directly, avoiding temporary arrays and spread argument limits. Seven scripted regressions cover seek conversion, stale sessions, rapid edge taps, zoom bounds, preview cache and cleanup, queue privacy and failure handling, and picture-in-picture ownership and dismissal.
+- [x] `node test/v3-playback-regressions.test.cjs`, TypeScript, lint, Vite production build and Android Metro production bundle passed.
+- [x] Measured desktop queue lookup against `7637aa2` with Node 24 and synthetic queues. Each result reports p50/p95 in microseconds per lookup after warmup. Device playback timings remain open.
+
+| Queue lookup | Baseline p50/p95 (µs) | Updated p50/p95 (µs) |
+| --- | --- | --- |
+| 1,000 items, middle | 4.40 / 6.86 | 4.02 / 5.03 |
+| 1,000 items, wraparound | 10.84 / 16.16 | 8.14 / 14.91 |
+| 10,000 items, middle | 25.25 / 47.47 | 19.22 / 38.76 |
+| 10,000 items, wraparound | 68.06 / 246.04 | 39.68 / 80.09 |
+
+- [x] Verified rollback APK from `f7bdc41` with a ZIP integrity check and SHA-256 `f51e87f529161c20de0141a703e52c28f0cae3d7e35cec8ce759a77f5839bc8f`.
+- [ ] Install the release APK and verify playback on low-memory and midrange Android devices. No ADB devices were attached. Cover 480p, 1080p and 4K MP4 and MKV on Media3 and LibVLC where supported, plus rotation, locking, interruptions, TalkBack, PiP, rapid track and queue changes, malformed media and inaccessible URIs.
+- [ ] Record device, codec and engine for p50/p95 gesture HUD and local seek timings. Verify HUD p95 ≤100 ms, local seek p95 ≤500 ms for supported 1080p files, a 16.7 ms frame budget at 60 Hz, and no sustained memory growth over 30 minutes. Keep the release gate open until the device matrix passes.
