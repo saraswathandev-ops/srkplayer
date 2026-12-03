@@ -1,5 +1,5 @@
 # SRKPlayer V2 — Remaining work and release checklist
-2026-12-02. Baseline feature/srkplayer-ui-v2 at 882ec6e. PR #27. Source changes committed through V2-08.5; exact-head CI failed (run 46849283454, TypeScript missing clearAllVideos export); a restoration fix accompanies this document. Build verification pending. No device verification recorded.
+The V2 baseline merged to `main` through PR #27. Follow-up PRs #28–#32 are combined on one branch for integration with the current player. Physical Android verification remains open.
 
 ## Current verification
 
@@ -7,7 +7,7 @@
 |---|---|---|
 | Build baseline | `dce203de` restores the `clearAllVideos` export. | Exact-head TypeScript, lint, web build and Android APK passed. [PR #27 CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46849883201) |
 | V2-05 sidecar discovery | `904c232` adds LibVLC same-name sidecar lookup for directly accessible files. | APK verified at `ffa527a`. Device playback, appearance controls and Media3 sidecars remain unverified or pending. [PR #28](https://github.com/saraswathandev-ops/srkplayer/pull/28) · [CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46851152423) |
-| V2-10.2 network streaming | `f84e141` validates HTTPS input, opens the stream in a foreground Media3 session without saving the link to the library, and adds a 20-second startup timeout with retry. | TypeScript, lint, web build and focused URL checks passed. APK and device tests for signed URLs, HLS, timeout, retry and redirect behavior remain pending. |
+| V2-10.2 network streaming | `f84e141` validates HTTPS input and adds foreground Media3 streaming with retry. `f86b6f0` arms the startup timeout before load callbacks. | The source PR passed the APK build. Device tests for signed URLs, HLS, timeout, retry and redirects remain pending. [PR #30](https://github.com/saraswathandev-ops/srkplayer/pull/30) |
 | V2-10.3 diagnostics | `825fd90` adds bounded, opt-in decoder outcome logs and copy/clear controls. | APK verified at `eb43259`. Device acceptance and LibVLC codec reporting remain pending. [PR #29](https://github.com/saraswathandev-ops/srkplayer/pull/29) · [CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46851638157) |
 | V2-11.4 release | Rollback APK from `f7bdc41` retained. SHA-256 `f51e87f529161c20de0141a703e52c28f0cae3d7e35cec8ce759a77f5839bc8f`. | PR #19 proposes a LibVLC/Kotlin upgrade beyond the working 3.6.0 build. PR #23 adds a separate deployment monitor. Both are still failing drafts. Device smoke test and explicit approval remain pending. [Rollback release](https://github.com/saraswathandev-ops/srkplayer/releases/tag/latest) |
 
@@ -31,7 +31,7 @@
 
 ## Carry-over gaps from partially completed phases
 - V2-09: `1052415` implements Android 8+ Media3 PiP with native play and pause controls and single-surface lifecycle guards. Physical verification, LibVLC PiP and a queue-aware Next action remain pending.
-- V2-05: external subtitle sidecar discovery, font/position, Media3 support only where native capability verified.
+- V2-05: check LibVLC sidecar discovery and loading on Android. Subtitle appearance controls and Media3 sidecars remain pending.
 - V2-07.4: validate duration units, other formats, exact counts and large-library search latency; current legacy normalization heuristic can misclassify long items.
 - V2-07.5: background metadata extraction for unplayed videos; codec/container facts, dimensions on both engines; currently playback-derived.
 - V2-07.6: safe rename/move via Android scoped storage, external MediaStore consent and failure recovery; currently app-owned physical delete only. Test partial failure, recycle/restore, shared clip sources.
@@ -57,7 +57,9 @@ Do not interpret a commit as a passing test. Fix CI first; verify exact SHA rath
 
 - [x] Restore the `clearAllVideos` export in `dce203de`. The exact PR #27 head passed dependency installation, TypeScript, lint, web bundling, and Android release APK assembly and upload. [CI run 46849883201](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46849883201)
 - [x] Implement the V2-05 subtitle sidecar lookup in `904c232`. LibVLC can find a matching SRT, ASS, SSA or VTT next to a directly accessible local video from its subtitle sheet. The manual picker remains available for scoped storage URIs. TypeScript, lint, web bundling, and focused lookup checks passed. [Draft PR #28](https://github.com/saraswathandev-ops/srkplayer/pull/28)
-- [ ] Verify the V2-05 change with the Android APK and test subtitle loading on a device, including external storage. Subtitle appearance settings and Media3 sidecars remain pending.
-- [ ] Complete V2-09.1 through V2-10.3 and the remaining V2-07 and V2-08 carry-over work listed above.
+- [ ] Test subtitle loading on a device, including external storage. Subtitle appearance settings and Media3 sidecars remain pending.
+- [ ] Complete the remaining PiP actions, private-folder acceptance and V2-07 and V2-08 carry-over work listed above.
 - [ ] Run V2-11.1 benchmarks and the physical Android regression and UI acceptance checks for V2-11.2 and V2-11.3. Device results are unverified.
-- [ ] Complete V2-11.4. PRs #19, #23 and #27 are open drafts. Reconcile the open PRs, smoke-test the APK, retain the previous release artifact and record explicit release approval.
+- [x] Combine PRs #28–#32 on current `main`, preserving their source commits. `758e729` fits subtitle sidecar lookup into the current track sheet. `2dac4a8` adapts streaming to the current playback session, and `bf9140d` keeps streams in the foreground.
+- [x] TypeScript, lint, web build and Android production bundling passed for integrated code at `bf9140d`.
+- [ ] Complete V2-11.4 by verifying the combined release APK and device smoke test. The previous release artifact is retained.
