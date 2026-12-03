@@ -220,3 +220,36 @@ test("picture-in-picture keeps one owner and pauses on background dismissal", as
   assert.equal(pip.ownsBackground("first"), false);
   harness.unmount();
 });
+
+test("LibVLC picture-in-picture rejects entry promptly and respects a pause before return", async () => {
+  const harness = createHookHarness();
+  const AppState = { ...activeApp };
+  const { useVideoPictureInPicture } = loadTypeScript("features/playback/hooks/useVideoPictureInPicture.ts", {
+    react: harness.react, "react-native": { AppState },
+  }, harness.timers);
+  const restored = [];
+  let rejected = 0;
+  const render = playing => harness.render(() => useVideoPictureInPicture({
+    session: "vlc", canEnter: true, playing, buffering: false, playbackControlledByReact: true,
+    prepare: async () => {},
+    enter: async () => {},
+    onRestore: value => restored.push(value),
+    onUnavailable: () => { rejected++; },
+  }));
+
+  const pip = render(true);
+  await pip.enter();
+  pip.onEntryRejected();
+  assert.equal(pip.ownsBackground("vlc"), false);
+  await harness.flush();
+  assert.equal(rejected, 1);
+
+  await pip.enter();
+  pip.onStatus(true);
+  pip.onEntryRejected();
+  assert.equal(pip.ownsBackground("vlc"), true);
+  render(false).onStatus(false);
+  assert.deepEqual(restored, [false]);
+  assert.equal(rejected, 1);
+  harness.unmount();
+});
