@@ -1,6 +1,16 @@
 # SRKPlayer V2 — Remaining work and release checklist
 2026-12-02. Baseline feature/srkplayer-ui-v2 at 882ec6e. PR #27. Source changes committed through V2-08.5; exact-head CI failed (run 46849283454, TypeScript missing clearAllVideos export); a restoration fix accompanies this document. Build verification pending. No device verification recorded.
 
+## Current verification
+
+| Task | Source and status | Verification |
+|---|---|---|
+| Build baseline | `dce203de` restores the `clearAllVideos` export. | Exact-head TypeScript, lint, web build and Android APK passed. [PR #27 CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46849883201) |
+| V2-05 sidecar discovery | `904c232` adds LibVLC same-name sidecar lookup for directly accessible files. | APK verified at `ffa527a`. Device playback, appearance controls and Media3 sidecars remain unverified or pending. [PR #28](https://github.com/saraswathandev-ops/srkplayer/pull/28) · [CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46851152423) |
+| V2-10.2 network streaming | `f84e141` validates HTTPS input, opens the stream in a foreground Media3 session without saving the link to the library, and adds a 20-second startup timeout with retry. | TypeScript, lint, web build and focused URL checks passed. APK and device tests for signed URLs, HLS, timeout, retry and redirect behavior remain pending. |
+| V2-10.3 diagnostics | `825fd90` adds bounded, opt-in decoder outcome logs and copy/clear controls. | APK verified at `eb43259`. Device acceptance and LibVLC codec reporting remain pending. [PR #29](https://github.com/saraswathandev-ops/srkplayer/pull/29) · [CI](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46851638157) |
+| V2-11.4 release | Rollback APK from `f7bdc41` retained. SHA-256 `f51e87f529161c20de0141a703e52c28f0cae3d7e35cec8ce759a77f5839bc8f`. | PR #19 proposes a LibVLC/Kotlin upgrade beyond the working 3.6.0 build. PR #23 adds a separate deployment monitor. Both are still failing drafts. Device smoke test and explicit approval remain pending. [Rollback release](https://github.com/saraswathandev-ops/srkplayer/releases/tag/latest) |
+
 ## Remaining roadmap (nine originally planned tasks)
 | ID | Priority | Deliverable | Acceptance / dependency |
 |---|---|---|---|
