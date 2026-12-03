@@ -113,9 +113,6 @@ export default function AudioScreen() {
   const {
     videos,
     fetchVideosPage,
-    fetchRecentVideos,
-    fetchFavorites,
-    fetchMostPlayed,
     removeVideos,
     addVideosToPlaylist,
     videoCount,
@@ -154,11 +151,12 @@ export default function AudioScreen() {
   const [fullAudio, setFullAudio] = useState<VideoItem[]>([]);
 
   const readTrackPage = useCallback((start: number) => {
-    if (activeView === "favorites") return fetchFavorites(PAGE_SIZE, start);
-    if (activeView === "recent") return fetchRecentVideos(PAGE_SIZE, start);
-    if (activeView === "mostPlayed") return fetchMostPlayed(PAGE_SIZE, start);
-    return fetchVideosPage({ limit: PAGE_SIZE, offset: start, mediaType: "audio", query: settledQuery, sortMode: "name" });
-  }, [activeView, fetchVideosPage, fetchFavorites, fetchRecentVideos, fetchMostPlayed, settledQuery]);
+    const activity = activeView === "favorites" || activeView === "recent" || activeView === "mostPlayed" ? activeView : undefined;
+    return fetchVideosPage({
+      limit: PAGE_SIZE, offset: start, mediaType: "audio", query: settledQuery,
+      activity, sortMode: activity ? undefined : "name",
+    });
+  }, [activeView, fetchVideosPage, settledQuery]);
 
   const loadInitialTracks = useCallback(async () => {
     const version = ++requestVersion.current;
@@ -168,7 +166,7 @@ export default function AudioScreen() {
     try {
       const results = await readTrackPage(0);
       if (version !== requestVersion.current) return;
-      setPagedTracks(results.filter(v => v.mediaType === "audio"));
+      setPagedTracks(results);
       setOffset(results.length);
       setHasMore(results.length === PAGE_SIZE);
     } catch {
@@ -209,7 +207,7 @@ export default function AudioScreen() {
       if (version !== requestVersion.current) return;
       setPagedTracks(prev => {
         const ids = new Set(prev.map(v => v.id));
-        return [...prev, ...results.filter(v => v.mediaType === "audio" && !ids.has(v.id))];
+        return [...prev, ...results.filter(v => !ids.has(v.id))];
       });
       setOffset(offset + results.length);
       setHasMore(results.length === PAGE_SIZE);
@@ -247,11 +245,7 @@ export default function AudioScreen() {
     [fullAudio]
   );
 
-  const visibleTracks = useMemo(() => {
-    const q = settledQuery.toLowerCase();
-    if (!q || activeView === "songs") return pagedTracks;
-    return pagedTracks.filter(track => [track.title, track.artist, track.album, track.folder].some(value => value?.toLowerCase().includes(q)));
-  }, [pagedTracks, settledQuery, activeView]);
+  const visibleTracks = pagedTracks;
   const visibleGroups = useMemo(() => {
     const groups = activeView === "folders" ? folders : activeView === "artists" ? artists : albums;
     const q = settledQuery.toLowerCase();
