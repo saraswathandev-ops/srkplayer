@@ -35,7 +35,9 @@
 - V2-07.4: validate duration units, other formats, exact counts and large-library search latency; current legacy normalization heuristic can misclassify long items.
 - V2-07.5: background metadata extraction for unplayed videos; codec/container facts, dimensions on both engines; currently playback-derived.
 - V2-07.6: safe rename/move via Android scoped storage, external MediaStore consent and failure recovery; currently app-owned physical delete only. Test partial failure, recycle/restore, shared clip sources.
-- V2-08.1: database-side grouping beyond 5,000 songs, full audio-only favorites/recent/most-played queries, full queue pagination.
+- V2-08.1
+  - [x] `42f7915` applies the audio-only filter and search in SQLite before paging Favorites, Recent and Most Played. TypeScript, lint, web bundling and SQLite checks for filtered pages, sort order, escaped search and existing mixed-media callers passed.
+  - [ ] Verify the Android APK and audio navigation on device. Database-side grouping beyond 5,000 songs and full queue pagination remain pending.
 - V2-08.2: persist queue IDs/order/index/position/repeat/shuffle with bounded storage, restore only existing media, no auto-start unless user opts in. Native queue edit races require device tests.
 - V2-08.3: verify mini-player mounting across actual native navigation; responsive controls and system insets.
 - V2-08.4: test notification/headset/focus interruptions, permanent loss, process death, manual pause during focus loss.
