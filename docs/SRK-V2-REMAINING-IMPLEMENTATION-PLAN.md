@@ -62,4 +62,4 @@ Do not interpret a commit as a passing test. Fix CI first; verify exact SHA rath
 - [ ] Run V2-11.1 benchmarks and the physical Android regression and UI acceptance checks for V2-11.2 and V2-11.3. Device results are unverified.
 - [x] Combine PRs #28–#32 on current `main`, preserving their source commits. `758e729` fits subtitle sidecar lookup into the current track sheet. `2dac4a8` adapts streaming to the current playback session, and `bf9140d` keeps streams in the foreground.
 - [x] TypeScript, lint, web build and Android production bundling passed for integrated code at `bf9140d`.
-- [ ] Complete V2-11.4 by verifying the combined release APK and device smoke test. The previous release artifact is retained.
+- [ ] Complete V2-11.4 by verifying the combined release APK and device smoke test. Local Gradle on `bf9140d` stopped at HTTP 403 while resolving the existing BlurView and KotlinAudio artifacts. The previous release artifact is retained.
