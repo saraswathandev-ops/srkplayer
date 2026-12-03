@@ -92,6 +92,7 @@ import { getPrivateFolderNames } from "@/services/folderService";
 import { moveUpcomingVideo, nextQueuedVideo, orderVideoQueue } from "@/features/playback/videoQueue";
 import { getMedia3SubtitleSelector, getPlaybackCapabilities, parsePlaybackSpeed } from "@/features/playback/playbackSettings";
 import { getVideosByFolder, saveVideoDimensions } from "@/services/videoService";
+import { canFindSubtitleSidecar, findSubtitleSidecar } from "@/services/subtitleSidecar";
 import { cancelVideoToAudioConversion, convertVideoToAudio, type AudioConversionFormat } from "@/services/videoAudioConversion";
 
 const L = log('VideoPlayer');
@@ -570,6 +571,7 @@ export default function PlayerScreen() {
   const [chapterMetadata, setChapterMetadata] = useState<{ session: string; chapters: VideoChapter[] } | null>(null);
   const [subtitleSelection, setSubtitleSelection] = useState<{ session: string; track?: number }>();
   const [externalSubtitle, setExternalSubtitle] = useState<{ uri: string; file: string; name: string }>();
+  const subtitleRequestRef = useRef(0);
   const [subtitleDelay, setSubtitleDelay] = useState<{ key: string; milliseconds: number } | null>(null);
   const [subtitleDelayRejected, setSubtitleDelayRejected] = useState(false);
   const [audioDelay, setAudioDelay] = useState<{ key: string; milliseconds: number } | null>(null);
@@ -958,20 +960,31 @@ export default function PlayerScreen() {
   const chooseSubtitle = (track?: number) => {
     if (!isCurrentPlaybackSession() || isLocked || capabilities.subtitles) return;
     if (media3Subtitles && track !== undefined && track >= 0 && !getMedia3SubtitleSelector(subtitleTracks, track)) return;
+    subtitleRequestRef.current += 1;
     setSubtitleSelection({ session: trackSheetSession, track });
     setTrackSheet(null);
   };
-  const importSubtitle = async () => {
+  const importSubtitle = async (findMatchingFile = false) => {
     setTrackSheet(null);
     if (!useLibVlc || !validatedPlaybackUri || isLocked || !isCurrentPlaybackSession()) return;
+    const request = ++subtitleRequestRef.current;
+    const isCurrentRequest = () => isCurrentPlaybackSession() && request === subtitleRequestRef.current;
     try {
-      const file = await DocumentPicker.pickSingle({ copyTo: "cachesDirectory" });
-      if (!isCurrentPlaybackSession()) return;
-      if (!file.fileCopyUri) throw new Error("Subtitle could not be copied");
+      const subtitle = findMatchingFile
+        ? await findSubtitleSidecar(validatedPlaybackUri)
+        : await DocumentPicker.pickSingle({ copyTo: "cachesDirectory" }).then(file => {
+          if (!file.fileCopyUri) throw new Error("Subtitle could not be copied");
+          return { file: file.fileCopyUri, name: file.name || "External subtitle" };
+        });
+      if (!isCurrentRequest()) return;
+      if (!subtitle) {
+        Alert.alert("No matching subtitle found", "You can choose a subtitle file manually.");
+        return;
+      }
       setSubtitleSelection({ session: trackSheetSession });
-      setExternalSubtitle({ uri: validatedPlaybackUri, file: file.fileCopyUri, name: file.name || "External subtitle" });
+      setExternalSubtitle({ uri: validatedPlaybackUri, ...subtitle });
     } catch (error) {
-      if (isCurrentPlaybackSession() && !DocumentPicker.isCancel(error)) {
+      if (isCurrentRequest() && !DocumentPicker.isCancel(error)) {
         Alert.alert("Could not open subtitles", "Select an accessible subtitle file and try again.");
       }
     }
@@ -2288,6 +2301,7 @@ export default function PlayerScreen() {
 
   const handleToggleLockMode = useCallback(() => {
     const nextLocked = !isLocked;
+    if (nextLocked) subtitleRequestRef.current += 1;
     setIsLocked(nextLocked);
     setControlsVisible(true);
     if (nextLocked) {
@@ -4090,6 +4104,7 @@ const displayedPosition = seekPreviewPosition ?? position;
             { key: "open", section: "External subtitles", title: "Open subtitle file", value: useLibVlc
               ? externalSubtitle?.uri === validatedPlaybackUri ? externalSubtitle.name : "Choose a file from your device"
               : "Available with LibVLC", disabled: !useLibVlc, onPress: () => void importSubtitle() },
+            ...(useLibVlc && canFindSubtitleSidecar(validatedPlaybackUri) ? [{ key: "find", section: "External subtitles", title: "Find matching subtitle", onPress: () => void importSubtitle(true) }] : []),
             ...(useLibVlc ? [
               { key: "delay", section: "Synchronization", title: "Requested offset", value: `${subtitleDelayMs > 0 ? "+" : ""}${(subtitleDelayMs / 1000).toFixed(2)} s${subtitleDelayRejected ? " · Not accepted by decoder" : ""}`, disabled: true, onPress: () => undefined },
               { key: "earlier", section: "Synchronization", title: "Show earlier · −0.25 s", disabled: subtitleDelayMs <= -10000, onPress: () => adjustSubtitleDelay(subtitleDelayMs - 250) },

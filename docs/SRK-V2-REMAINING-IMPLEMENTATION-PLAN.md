@@ -29,3 +29,12 @@
 
 ## Release policy
 Do not interpret a commit as a passing test. Fix CI first; verify exact SHA rather than prior main success. Preserve main and use ordinary PR merge (no force push, no bypass), retain previous APK. If GitHub rejects merge or CI is failed/pending, report accurately. Direct ChatGPT workflows; no Codex/external model API. V3 smart player plan is separate and follows the release gate.
+
+## Implementation and validation checklist
+
+- [x] Restore the `clearAllVideos` export in `dce203de`. The exact PR #27 head passed dependency installation, TypeScript, lint, web bundling, and Android release APK assembly and upload. [CI run 46849883201](https://github.com/saraswathandev-ops/srkplayer/actions/runs/46849883201)
+- [x] Implement the V2-05 subtitle sidecar lookup in `904c232`. LibVLC can find a matching SRT, ASS, SSA or VTT next to a directly accessible local video from its subtitle sheet. The manual picker remains available for scoped storage URIs. TypeScript, lint, web bundling, and focused lookup checks passed. [Draft PR #28](https://github.com/saraswathandev-ops/srkplayer/pull/28)
+- [ ] Verify the V2-05 change with the Android APK and test subtitle loading on a device, including external storage. Subtitle appearance settings and Media3 sidecars remain pending.
+- [ ] Complete V2-09.1 through V2-10.3 and the remaining V2-07 and V2-08 carry-over work listed above.
+- [ ] Run V2-11.1 benchmarks and the physical Android regression and UI acceptance checks for V2-11.2 and V2-11.3. Device results are unverified.
+- [ ] Complete V2-11.4. PRs #19, #23 and #27 are open drafts. Reconcile the open PRs, smoke-test the APK, retain the previous release artifact and record explicit release approval.
