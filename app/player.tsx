@@ -1486,7 +1486,7 @@ export default function PlayerScreen() {
   }, [resumePrompt]);
 
   const pipAndroidAvailable = Platform.OS === "android" && Number(Platform.Version) >= 26;
-  const pipReady = pipAndroidAvailable && !isAudioMode && !useLibVlc &&
+  const pipReady = pipAndroidAvailable && !isAudioMode && !streamVideo && !useLibVlc &&
     pipReadySession === trackSheetSession && Boolean(validatedPlaybackUri) && !playbackStartupError;
   const pip = useVideoPictureInPicture({
     session: trackSheetSession,
@@ -2622,13 +2622,13 @@ export default function PlayerScreen() {
     player.pause();
     setIsPlaying(false);
     lastSavedPosition.current = 0;
-    if (settings.rememberPosition) void clearPlaybackProgress(videoId);
+    if (rememberPosition) void clearPlaybackProgress(videoId);
     if (!autoAdvanceEnabled || AppState.currentState !== "active") return;
     const target = nextQueuedVideo(videoQueueRef.current, videoId, loopMode === "all", failedQueueIds.current);
     if (!target) return;
     autoPlayCountdownActiveRef.current = true;
     setAutoPlayCountdown(5);
-  }, [autoAdvanceEnabled, clearPlaybackProgress, loopMode, player, settings.rememberPosition, videoId]);
+  }, [autoAdvanceEnabled, clearPlaybackProgress, loopMode, player, rememberPosition, videoId]);
 
   useEffect(() => {
     if (!playbackStartupError || !advancingQueue.current || !videoId) return;
@@ -4341,7 +4341,7 @@ const displayedPosition = seekPreviewPosition ?? position;
         onCycleAudioTrack={validatedPlaybackUri ? () => openTrackSheet("audio") : undefined}
         capabilities={capabilities}
         onPictureInPicture={pipReady ? () => void pip.enter() : undefined}
-        pictureInPictureUnavailable={!pipAndroidAvailable ? "Requires Android 8 or later" : useLibVlc ? "Available with the Media3 engine" : !pipReady ? "Available once the video is ready" : undefined}
+        pictureInPictureUnavailable={streamVideo ? "Network streams play in the foreground" : !pipAndroidAvailable ? "Requires Android 8 or later" : useLibVlc ? "Available with the Media3 engine" : !pipReady ? "Available once the video is ready" : undefined}
         onOpenSubtitles={!capabilities.subtitles ? () => openTrackSheet("subtitles") : undefined}
         onTrimAction={!isAudioMode && !streamVideo ? handleOpenTrimPanel : undefined}
         onConvertAudioAction={!isAudioMode && !streamVideo ? handleOpenAudioConversion : undefined}
