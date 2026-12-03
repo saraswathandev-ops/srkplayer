@@ -15,9 +15,12 @@ export function orderVideoQueue(items: VideoItem[], privateFolders: ReadonlySet<
 export function nextQueuedVideo(queue: VideoItem[], currentId: string, wrap: boolean, failed: ReadonlySet<string>) {
   const index = queue.findIndex(item => item.id === currentId);
   if (index < 0) return null;
-  const available = queue.slice(index + 1);
-  if (wrap) available.push(...queue.slice(0, index));
-  return available.find(item => !failed.has(item.id)) ?? null;
+  const count = wrap ? queue.length - 1 : queue.length - index - 1;
+  for (let offset = 1; offset <= count; offset++) {
+    const item = queue[(index + offset) % queue.length];
+    if (!failed.has(item.id)) return item;
+  }
+  return null;
 }
 
 export function moveUpcomingVideo(queue: VideoItem[], currentIndex: number, id: string, offset: -1 | 1) {
